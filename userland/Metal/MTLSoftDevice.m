@@ -257,10 +257,13 @@ FinchMTLUnsupported(NSString *what)
 {
     UNSUPPORTED(@"counter sampling");
 }
-- (id<MTLDynamicLibrary>)newDynamicLibrary:(id<MTLLibrary>)library error:(NSError **)error { UNSUPPORTED(@"dynamic libraries"); }
-- (id<MTLDynamicLibrary>)newDynamicLibraryWithURL:(NSURL *)url error:(NSError **)error { UNSUPPORTED(@"dynamic libraries"); }
-- (id<MTLBinaryArchive>)newBinaryArchiveWithDescriptor:(MTLBinaryArchiveDescriptor *)d error:(NSError **)error { UNSUPPORTED(@"binary archives"); }
-- (id<MTLTensor>)newTensorWithDescriptor:(MTLTensorDescriptor *)d error:(NSError **)error { UNSUPPORTED(@"tensors"); }
+/* (The archives' domain is what Metal says here.) */
+#define NO_DYNAMIC_LIBRARIES(error) \
+    if (error)                      \
+        *error = FinchMTLError(MTLBinaryArchiveDomain, (NSInteger)MTLDynamicLibraryErrorUnsupported, @"Device does not support dynamic libraries."); \
+    return nil
+- (id<MTLDynamicLibrary>)newDynamicLibrary:(id<MTLLibrary>)library error:(NSError **)error { NO_DYNAMIC_LIBRARIES(error); }
+- (id<MTLDynamicLibrary>)newDynamicLibraryWithURL:(NSURL *)url error:(NSError **)error { NO_DYNAMIC_LIBRARIES(error); }
 - (id<MTLIOFileHandle>)newIOFileHandleWithURL:(NSURL *)url error:(NSError **)error { UNSUPPORTED(@"file queues"); }
 - (id<MTLIOFileHandle>)newIOFileHandleWithURL:(NSURL *)url compressionMethod:(MTLIOCompressionMethod)method error:(NSError **)error
 {
@@ -276,7 +279,9 @@ FinchMTLUnsupported(NSString *what)
                                                             reflection:(MTLAutoreleasedRenderPipelineReflection *)reflection
                                                                  error:(NSError **)error
 {
-    UNSUPPORTED(@"tile shaders");
+    if (error)
+        *error = FinchMTLError(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported, @"Tile render pipelines are not supported on this device");
+    return nil;
 }
 - (id<MTLRenderPipelineState>)newRenderPipelineStateWithMeshDescriptor:(MTLMeshRenderPipelineDescriptor *)d options:(MTLPipelineOption)options
                                                             reflection:(MTLAutoreleasedRenderPipelineReflection *)reflection
@@ -284,9 +289,6 @@ FinchMTLUnsupported(NSString *what)
 {
     UNSUPPORTED(@"mesh shaders");
 }
-- (id<MTL4CommandQueue>)newMTL4CommandQueue { return nil; }
-- (id<MTL4CommandQueue>)newMTL4CommandQueueWithDescriptor:(MTL4CommandQueueDescriptor *)d error:(NSError **)error { UNSUPPORTED(@"Metal 4 queues"); }
-- (id<MTL4Compiler>)newCompilerWithDescriptor:(MTL4CompilerDescriptor *)d error:(NSError **)error { UNSUPPORTED(@"Metal 4 compilers"); }
 - (id<MTLTexture>)newSharedTextureWithDescriptor:(MTLTextureDescriptor *)d { return nil; }
 - (id<MTLTexture>)newSharedTextureWithHandle:(MTLSharedTextureHandle *)handle { return nil; }
 - (id<MTLRasterizationRateMap>)newRasterizationRateMapWithDescriptor:(MTLRasterizationRateMapDescriptor *)d { return nil; }

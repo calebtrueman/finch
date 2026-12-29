@@ -3,7 +3,7 @@
  * The descriptor methods that aren't properties: the texture descriptor's factories,
  * resets back to the defaults, sample positions, function constant values, the
  * rasterization rate descriptors, function stitching nodes, and the capture manager
- * (which can't capture: there's no device).
+ * (whose scopes are there, but which captures only with Xcode's tools).
  */
 #import "Metal_Finch.h"
 #import <objc/runtime.h>
@@ -475,7 +475,21 @@ FACTORY(MTLVisibleFunctionTableDescriptor, visibleFunctionTableDescriptor)
 }
 @end
 
-/* --- capture: nothing to capture without a device --- */
+/* --- capture: only with Xcode's layer, which isn't there; scopes are --- */
+
+@interface MTLCaptureScope : NSObject <MTLCaptureScope>
+@end
+@implementation MTLCaptureScope
+@synthesize label = _label, device = _device, commandQueue = _commandQueue, mtl4CommandQueue = _mtl4CommandQueue;
+- (instancetype)initWithDevice:(id<MTLDevice>)device queue:(id<MTLCommandQueue>)queue mtl4Queue:(id<MTL4CommandQueue>)mtl4Queue
+{
+    if ((self = [super init]))
+        _device = device, _commandQueue = queue, _mtl4CommandQueue = mtl4Queue;
+    return self;
+}
+- (void)beginScope {}
+- (void)endScope {}
+@end
 
 @implementation MTLCaptureManager (FinchCapture)
 
@@ -489,16 +503,22 @@ FACTORY(MTLVisibleFunctionTableDescriptor, visibleFunctionTableDescriptor)
     return shared;
 }
 
-- (id<MTLCaptureScope>)newCaptureScopeWithDevice:(id<MTLDevice>)device { return nil; }
-- (id<MTLCaptureScope>)newCaptureScopeWithCommandQueue:(id<MTLCommandQueue>)commandQueue { return nil; }
-- (id<MTLCaptureScope>)newCaptureScopeWithMTL4CommandQueue:(id<MTL4CommandQueue>)commandQueue { return nil; }
+- (id<MTLCaptureScope>)newCaptureScopeWithDevice:(id<MTLDevice>)device { return [[MTLCaptureScope alloc] initWithDevice:device queue:nil mtl4Queue:nil]; }
+- (id<MTLCaptureScope>)newCaptureScopeWithCommandQueue:(id<MTLCommandQueue>)commandQueue
+{
+    return [[MTLCaptureScope alloc] initWithDevice:commandQueue.device queue:commandQueue mtl4Queue:nil];
+}
+- (id<MTLCaptureScope>)newCaptureScopeWithMTL4CommandQueue:(id<MTL4CommandQueue>)commandQueue
+{
+    return [[MTLCaptureScope alloc] initWithDevice:commandQueue.device queue:nil mtl4Queue:commandQueue];
+}
 - (BOOL)supportsDestination:(MTLCaptureDestination)destination { return NO; }
 
 - (BOOL)startCaptureWithDescriptor:(MTLCaptureDescriptor *)descriptor error:(NSError **)error
 {
     if (error)
         *error = [NSError errorWithDomain:MTLCaptureErrorDomain code:MTLCaptureErrorNotSupported
-                                 userInfo:@{NSLocalizedDescriptionKey : @"Capturing is not supported."}];
+                                 userInfo:@{NSLocalizedDescriptionKey : @"Capture layer is not inserted."}];
     return NO;
 }
 

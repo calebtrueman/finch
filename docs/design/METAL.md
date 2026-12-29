@@ -96,6 +96,8 @@ itself and is refused. `metal-limits-test` has two such programs among 24 at onc
 | `MTLSoftDevice.m` | The device: what it says it can do, and what it refuses |
 | `MTLSoftResources.m` | Memory, buffers, textures and views (also over IOSurfaces and buffers), heaps, samplers |
 | `MTLSoftCommands.m` | Queues, command buffers, events, fences, the blit encoder |
+| `MTLSoftArchive.m` | Binary archives: which functions of which pipelines were added, not their code |
+| `MTLSoftOptional.m` | What belongs to features the device says it hasn't |
 | `Soft/formats.cpp` | Pixel formats (57 of them), texture layout, mipmaps |
 | `Soft/compressed.cpp`, `Soft/mesa/` | 52 compressed formats: BC, ETC2, EAC, ASTC (LDR); Mesa's decoders for all but BC1 to BC5 |
 | `MTLSoftLibrary.m` | Metallibs, functions and their constants, reflection, argument encoders |
@@ -227,6 +229,13 @@ frameworks that need no function constants, 5,012 compile, and of the 1,729 vert
 - In indirect commands, macOS 26's ways to say how to draw (`setCullMode:` and the like): they end in an exception, `APINotSupported`, as on the M4
 - Log states (what shaders log is dropped, as on macOS without one)
 - Compute passes with counters, and what `MTL4` adds
+
+An app that uses one of these without asking gets no "unrecognized selector": every method of the protocols is there (`metal-missing-test`). Making the object fails, with
+Metal's own error for a device without the feature where the call has one. Setting such objects does nothing, as there are none. Drawing with mesh or tile functions fails the
+command buffer; macOS's encoders raise an exception there.
+
+**Precompiled libraries of apps** (2026-12-28, the apps on this Mac, read only): of 172 functions in 18 .metallib files 165 become a program that runs, and all 351 of 17 libraries
+that lie inside executables (Chromium's Skia and ANGLE, Flutter's Impeller, Zed, cmux, FFmpeg). The other seven aren't vertex, fragment or kernel functions. None of them were drawn with here.
 
 ## Whether it should be the default
 
@@ -421,6 +430,9 @@ It costs a library of tens of megabytes, a second way to run each instruction to
 - `metal-source-test`: a vertex and fragment pair from source; options, versions and macros; function constants; names; the errors, word by word; parts of the language one by one (SIMD-group matrices, interpolants, array views...); which types go with which operators; what programs rely on though Metal leaves it open (division by 0, coordinates that are no number, padding). On macOS it runs in an
   app with the compiler service inside, so that XPC is part of the test.
 - `metal-claims-test`: what the feature queries promise: read-write textures of 18 formats, a thousand textures through one argument buffer, levels, interpolants, barycentric coordinates.
+- `metal-start-test`: what apps do beside drawing as they start: capture scopes, libraries that aren't there, binary archives, encoders for a binding, the stage-in region from a buffer.
+- `metal-missing-test` (Finch only): the features the device says it hasn't, their errors, and that every method of the protocols is there.
+- `corevideo-metal-test`: textures over pixel buffers: formats, planes, live memory, how they count as uses of the surface, pools.
 - `metal-common-test`: what the families Common1 and Common2 have and no other test looks at (tables above).
 - `metal-common3-test`: the same for Common3.
 - `metal-mac2-test`: what ANGLE uses of Mac2 and no other test looks at, float atomics, and cubes that are read and written.

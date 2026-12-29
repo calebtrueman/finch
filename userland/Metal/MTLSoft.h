@@ -113,6 +113,19 @@ const char *MTLPixelFormatGetName(MTLPixelFormat format);
 - (instancetype)initWithBuffer:(FinchMTLCommandBuffer *)buffer;
 @end
 
+@class FinchMTLRenderPass, FinchMTLParallelEncoder;
+
+@interface FinchMTLRenderEncoder : FinchMTLEncoder <MTLRenderCommandEncoder> {
+@public
+    NSMutableArray<void (^)(void)> *_work;
+    FinchMTLRenderPass *_pass;
+    FinchMTLParallelEncoder *_parent;
+}
+- (instancetype)initWithBuffer:(FinchMTLCommandBuffer *)buffer pass:(FinchMTLRenderPass *)pass;
+/* The command buffer fails when it gets there. */
+- (void)failUnsupported:(NSString *)what;
+@end
+
 @interface FinchMTLBlitEncoder : FinchMTLEncoder <MTLBlitCommandEncoder>
 @end
 
@@ -133,7 +146,10 @@ NSError *FinchMTLError(NSErrorDomain domain, NSInteger code, NSString *what);
 @interface FinchMTLModule : NSObject {
 @public
     SoftModule *_module;
+    NSData *_file;               /* where its bitcode is */
+    NSRange _range;
 }
+@property (readonly) NSString *identity;     /* the same for the same bitcode */
 @end
 @interface FinchMTLProgram : NSObject {
 @public
@@ -183,6 +199,15 @@ void FinchMTLSetCommandBuffers(SoftArguments *to, const SoftCommandBinding *from
 NSRange (^FinchMTLRangeIn(FinchMTLCommandBuffer *owner, id<MTLBuffer> buffer, NSUInteger offset))(void);
 /* Whether a function takes neither textures nor samplers: then such commands may run it. */
 BOOL FinchMTLOnlyBuffers(NSArray *bindings);
+
+@interface FinchMTLRenderPipelineState ()
+- (instancetype)initWithDescriptor:(MTLRenderPipelineDescriptor *)d error:(NSError **)error;
+@end
+@interface FinchMTLComputePipelineState ()
+- (instancetype)initWithDescriptor:(MTLComputePipelineDescriptor *)d error:(NSError **)error;
+@end
+/* Whether a pipeline may be made: not when only what its archives have may be used, and they lack a function (MTLSoftArchive.m). */
+BOOL FinchMTLInArchives(id descriptor, MTLPipelineOption options, NSError **error);
 
 /* A library from what a .metallib file has. */
 id<MTLLibrary> FinchMTLLibraryNew(NSData *data, NSError **error);

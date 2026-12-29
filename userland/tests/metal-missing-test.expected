@@ -1,0 +1,26 @@
+ray tracing 0, function pointers 0, dynamic libraries 0, counters 0
+a tile pipeline: 0, MTLLibraryErrorDomain 1: Tile render pipelines are not supported on this device
+a mesh pipeline: 0, MTLDeviceErrorDomain 1: The software device doesn't support mesh shaders.
+a dynamic library: 0, MTLBinaryArchiveDomain 5: Device does not support dynamic libraries.
+a Metal 4 compiler: 0, MTLDeviceErrorDomain 1: Device does not support Metal 4.
+an argument table: 0, MTLDeviceErrorDomain 1: Device does not support Metal 4.
+a Metal 4 queue 0, an acceleration structure 0
+a mesh pipeline, later: 0 1
+setting what isn't there completes: 1
+drawing with mesh functions completes: 0, MTLCommandBufferErrorDomain 7: The software device doesn't support mesh shaders.
+MTLDevice: every method is there
+MTLCommandQueue: every method is there
+MTLCommandBuffer: every method is there
+MTLBuffer: every method is there
+MTLTexture: every method is there
+MTLHeap: every method is there
+MTLSharedEvent: every method is there
+MTLLibrary: every method is there
+MTLFunction: every method is there
+MTLComputePipelineState: every method is there
+MTLRenderPipelineState: every method is there
+MTLBinaryArchive: every method is there
+MTLComputeCommandEncoder: every method is there
+MTLBlitCommandEncoder: every method is there
+MTLRenderCommandEncoder: every method is there
+MTLParallelRenderCommandEncoder: every method is there

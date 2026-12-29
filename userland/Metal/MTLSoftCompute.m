@@ -101,6 +101,8 @@
 - (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)d options:(MTLPipelineOption)options
                                                           reflection:(MTLAutoreleasedComputePipelineReflection *)reflection error:(NSError **)error
 {
+    if (!FinchMTLInArchives(d, options, error))
+        return nil;
     FinchMTLComputePipelineState *p = [[FinchMTLComputePipelineState alloc] initWithDescriptor:d error:error];
     if (p && reflection)
         *reflection = p.reflection;
@@ -184,6 +186,7 @@ FinchMTLSetSampler(SoftArguments *a, FinchMTLCommandBuffer *owner, id<MTLSampler
     SoftArguments _set;
     FinchMTLComputePipelineState *_pipeline;
     uint32_t _region[6];
+    const uint8_t *_regionFrom;      /* or where it will be */
 }
 @synthesize dispatchType = _dispatchType;
 - (void)setComputePipelineState:(id<MTLComputePipelineState>)state
@@ -258,6 +261,15 @@ FinchMTLSetSampler(SoftArguments *a, FinchMTLCommandBuffer *owner, id<MTLSampler
 {
     uint32_t v[6] = {(uint32_t)r.origin.x, (uint32_t)r.origin.y, (uint32_t)r.origin.z, (uint32_t)r.size.width, (uint32_t)r.size.height, (uint32_t)r.size.depth};
     memcpy(_region, v, sizeof v);
+    _regionFrom = NULL;
+}
+- (void)setStageInRegionWithIndirectBuffer:(id<MTLBuffer>)buffer indirectBufferOffset:(NSUInteger)offset
+{
+    FinchMTLBuffer *b = (FinchMTLBuffer *)buffer;
+    if (!b || offset > b->_size || b->_size - offset < sizeof _region)
+        return;
+    [_buffer keep:b];
+    _regionFrom = b->_base + offset;
 }
 
 - (void)executeCommandsInBuffer:(id<MTLIndirectCommandBuffer>)commands withRange:(NSRange)range
@@ -311,10 +323,13 @@ FinchMTLSetSampler(SoftArguments *a, FinchMTLCommandBuffer *owner, id<MTLSampler
     FinchMTLComputePipelineState *pipeline = _pipeline;
     SoftGrid base = {};
     memcpy(base.origin, _region, sizeof _region);
+    const uint8_t *region = _regionFrom;
     base.stage_in = pipeline->_hasStageIn ? &pipeline->_stageIn : NULL;
     __unsafe_unretained FinchMTLCommandBuffer *buffer = _buffer;     /* (which runs this) */
     [_buffer encode:^{
       SoftGrid g = base;
+      if (region)
+          memcpy(g.origin, region, sizeof _region);
       fill(&g);
       if (!soft_dispatch(pipeline->_program->_program, a, &g))
           [buffer failTimedOut];

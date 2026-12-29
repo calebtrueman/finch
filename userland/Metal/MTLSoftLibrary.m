@@ -5,6 +5,7 @@
  * parameters: reflection and argument encoders.
  */
 #import "MTLSoft.h"
+#import <CommonCrypto/CommonDigest.h>
 #include "MTLTables.inc"
 
 /* A name or a number for each value given. (MTLMethods.m) */
@@ -283,7 +284,10 @@ struct_type(const SoftMeta *info, unsigned base)
 - (BOOL)isArgument { return YES; }
 - (BOOL)isDepthTexture { return [[self valueForKey:@"isDepthTexture"] boolValue]; }
 @end
-@interface FinchMTLBufferBinding : FinchMTLBinding <MTLBufferBinding>
+@interface FinchMTLBufferBinding : FinchMTLBinding <MTLBufferBinding> {
+@public
+    FinchMTLFunction *_function;     /* whose parameter it is */
+}
 @end
 @implementation FinchMTLBufferBinding
 @dynamic type;
@@ -339,6 +343,7 @@ FinchMTLBindings(FinchMTLFunction *function, SoftProgram *program)
                 FinchMTLPointerType *pointer = element_type(MTLDataTypePointer, p, type, NULL, 0);
                 [b setValue:pointer.elementStructType forKey:@"bufferStructType"];
                 [b setValue:pointer forKey:@"bufferPointerType"];
+                ((FinchMTLBufferBinding *)b)->_function = function;
             }
         } else if (!strcmp(p.kind, "air.texture")) {
             FinchMTLTextureBinding *t = [[FinchMTLTextureBinding alloc] init];
@@ -577,11 +582,30 @@ slot_kind(const char *kind)
 {
     return [[FinchMTLArgumentEncoder alloc] initWithArguments:arguments];
 }
+- (id<MTLArgumentEncoder>)newArgumentEncoderWithBufferBinding:(id<MTLBufferBinding>)binding
+{
+    if (![binding isKindOfClass:FinchMTLBufferBinding.class])
+        return nil;
+    return [((FinchMTLBufferBinding *)binding)->_function newArgumentEncoderWithBufferIndex:binding.index];
+}
 @end
 
 /* --- modules and functions --- */
 
-@implementation FinchMTLModule
+@implementation FinchMTLModule {
+    NSString *_identity;
+}
+- (NSString *)identity
+{
+    @synchronized(self) {
+        if (!_identity) {
+            uint8_t sum[CC_SHA256_DIGEST_LENGTH];
+            CC_SHA256((const uint8_t *)_file.bytes + _range.location, (CC_LONG)_range.length, sum);
+            _identity = [[NSData dataWithBytes:sum length:sizeof sum] base64EncodedStringWithOptions:0];
+        }
+        return _identity;
+    }
+}
 - (void)dealloc { soft_module_free(_module); }
 @end
 
@@ -790,6 +814,7 @@ number(NSData *d, uint64_t at, int size)
         if (!(module = _modules[entry[1]])) {
             char why[256] = "";
             module = [[FinchMTLModule alloc] init];
+            module->_file = _data, module->_range = NSMakeRange([entry[1] unsignedLongValue], [entry[2] unsignedLongValue]);
             module->_module = soft_module_new((const uint8_t *)_data.bytes + [entry[1] unsignedLongLongValue], [entry[2] unsignedLongValue], why, sizeof why);
             if (!module->_module)
                 FAIL(MTLLibraryErrorDomain, MTLLibraryErrorInternal, @"The function %@ can't be read: %s.", name, why);

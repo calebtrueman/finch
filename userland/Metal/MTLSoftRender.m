@@ -154,6 +154,8 @@ program(id<MTLFunction> function, MTLFunctionType type, NSString *name, NSError 
 - (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)d options:(MTLPipelineOption)options
                                                         reflection:(MTLAutoreleasedRenderPipelineReflection *)reflection error:(NSError **)error
 {
+    if (!FinchMTLInArchives(d, options, error))
+        return nil;
     FinchMTLRenderPipelineState *p = [[FinchMTLRenderPipelineState alloc] initWithDescriptor:d error:error];
     if (p && reflection)
         *reflection = p.reflection;
@@ -331,15 +333,6 @@ attachment(FinchMTLCommandBuffer *b, MTLRenderPassAttachmentDescriptor *a, BOOL 
 @interface FinchMTLParallelEncoder : FinchMTLEncoder <MTLParallelRenderCommandEncoder>
 @end
 
-@interface FinchMTLRenderEncoder : FinchMTLEncoder <MTLRenderCommandEncoder> {
-@public
-    NSMutableArray<void (^)(void)> *_work;
-    FinchMTLRenderPass *_pass;
-    FinchMTLParallelEncoder *_parent;
-}
-- (instancetype)initWithBuffer:(FinchMTLCommandBuffer *)buffer pass:(FinchMTLRenderPass *)pass;
-@end
-
 @implementation FinchMTLRenderEncoder {
     SoftArguments _vertexSet, _fragmentSet;
     SoftDrawState _state;
@@ -378,6 +371,11 @@ attachment(FinchMTLCommandBuffer *b, MTLRenderPassAttachmentDescriptor *a, BOOL 
         [_buffer encode:^{ [pass finish]; }];
     }
     [super endEncoding];
+}
+- (void)failUnsupported:(NSString *)what
+{
+    __unsafe_unretained FinchMTLCommandBuffer *buffer = _buffer;     /* (which runs this) */
+    [_work addObject:^{ [buffer failWith:FinchMTLError(MTLCommandBufferErrorDomain, MTLCommandBufferErrorNotPermitted, FinchMTLUnsupported(what).localizedDescription)]; }];
 }
 /* (Tile functions aren't there, nor what they'd work on.) */
 - (NSUInteger)tileWidth { return 0; }
