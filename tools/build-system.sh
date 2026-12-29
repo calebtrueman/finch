@@ -203,6 +203,8 @@ steps=(
     "CoreSymbolication|userland/CoreSymbolication/build.sh"
     # MagnifierSupport (private): Finch's Magnifier, in SwiftUI (needs userland/SwiftUI/build.sh)
     "MagnifierSupport|userland/MagnifierSupport/build.sh"
+    # Charts (Swift Charts): on SwiftUI's public API (needs userland/SwiftUI/build.sh)
+    "Charts|userland/Charts/build.sh"
     # Calculate (private): Calculator's engine (keys, evaluation, units)
     "Calculate|userland/Calculate/build.sh"
     # what Calculator links besides: CalculateUI (private: its expression views), SwiftData,

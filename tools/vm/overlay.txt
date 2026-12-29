@@ -798,6 +798,14 @@ build/userland/finch-swiftui-effects-test /usr/local/bin/finch-swiftui-effects-t
 userland/tests/swiftui-effects.pixels /usr/local/share/finch/swiftui-effects.pixels
 build/userland/finch-swiftui-canvas-test /usr/local/bin/finch-swiftui-canvas-test
 userland/tests/swiftui-canvas.pixels /usr/local/share/finch/swiftui-canvas.pixels
+build/userland/finch-charts-values-test /usr/local/bin/finch-charts-values-test
+build/userland/finch-charts-layout-test /usr/local/bin/finch-charts-layout-test
+build/userland/finch-charts-marks-test /usr/local/bin/finch-charts-marks-test
+build/userland/finch-charts-selection-test /usr/local/bin/finch-charts-selection-test
+build/userland/finch-charts-accessibility-test /usr/local/bin/finch-charts-accessibility-test
+userland/tests/charts-accessibility.pixels /usr/local/share/finch/charts-accessibility.pixels
+userland/tests/charts-layout.pixels /usr/local/share/finch/charts-layout.pixels
+userland/tests/charts-marks.pixels /usr/local/share/finch/charts-marks.pixels
 build/userland/finch-swiftui-styles-test /usr/local/bin/finch-swiftui-styles-test
 userland/tests/swiftui-styles.pixels /usr/local/share/finch/swiftui-styles.pixels
 build/userland/finch-swiftui-keyframes-test /usr/local/bin/finch-swiftui-keyframes-test

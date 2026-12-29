@@ -3027,6 +3027,16 @@ $(SWIFTUI_TESTS:%=$(OUT)/finch-swiftui-%-test): $(OUT)/finch-swiftui-%-test: swi
 	    swiftui-test-support.swift -framework AppKit -framework SwiftUI
 	codesign -f -s - -i org.finch.test.swiftui.$* $@
 
+# Swift Charts, likewise: values, layouts, pictures and selection.
+CHARTS_TESTS = values layout marks selection accessibility
+all: $(CHARTS_TESTS:%=$(OUT)/finch-charts-%-test)
+$(CHARTS_TESTS:%=$(OUT)/finch-charts-%-test): $(OUT)/finch-charts-%-test: charts-%-test.swift swiftui-test-support.swift
+	@mkdir -p $(OUT)/charts-$*
+	@cp $< $(OUT)/charts-$*/main.swift
+	xcrun -sdk macosx swiftc -swift-version 5 -target arm64e-apple-macos26.0 -O -o $@ $(OUT)/charts-$*/main.swift \
+	    swiftui-test-support.swift -framework AppKit -framework SwiftUI -framework Charts
+	codesign -f -s - -i org.finch.test.charts.$* $@
+
 # SecurityInterface and AuthenticationServices request values, checked against Apple's.
 all: $(OUT)/finch-auth-frameworks-test
 $(OUT)/finch-auth-frameworks-test: auth-frameworks-test.swift
