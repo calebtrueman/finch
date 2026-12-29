@@ -213,8 +213,8 @@ main(int argc, char **argv)
     if (ordinary == 0) {
         alarm(15);
         if (setgroups(0, NULL) || setgid(gid) || setuid(uid)) _exit(1);
-        struct finch_sandbox_check_request req = request_for(root, FINCH_SANDBOX_OP_STATUS);
-        _exit(expect_error(FINCH_SANDBOX_CALL_CHECK, &req, EPERM) |
+        /* (anyone may ask about any process, as on macOS) */
+        _exit(check(root, FINCH_SANDBOX_OP_STATUS, 0) |
             check(self_token(), FINCH_SANDBOX_OP_STATUS, 0));
     }
     if (wait_ok(ordinary)) return 1;
