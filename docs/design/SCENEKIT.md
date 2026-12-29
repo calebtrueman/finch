@@ -1,6 +1,6 @@
 # SceneKit
 
-Finch's SceneKit will be its own, in Objective-C and C++ (`userland/SceneKit`), with the whole public API of the SDK baseline: 1,271 items, 27 more in the Swift overlay. **Status: parts 1 to 3 are built, and of part 4 the actions, the animations and the constraints, which run on a renderer's clock (`updateAtTime:`), and the sounds. Nothing is drawn or loaded from files yet.** 773 of the 1,271 items are there. Four of the apps that were checked need it: Preview, Photo Booth, Books and Audio MIDI Setup.
+Finch's SceneKit will be its own, in Objective-C and C++ (`userland/SceneKit`), with the whole public API of the SDK baseline: 1,271 items, 27 more in the Swift overlay. **Status: parts 1 to 3 are built, and of part 4 the actions, the animations and the constraints, which run on a renderer's clock (`updateAtTime:`), and the sounds. Of part 5 scenes are written to and read from `.scn` and `.scnz` files. Nothing is drawn yet.** 830 of the 1,271 items are there. Four of the apps that were checked need it: Preview, Photo Booth, Books and Audio MIDI Setup.
 
 ## Parts, in order
 
@@ -71,17 +71,21 @@ Bullet 3.25 (zlib licence), of which only `LinearMath`, `BulletCollision` and `B
 - A joint's largest angle in an `SCNIKConstraint` is that joint's; set while the constraint is at work, macOS takes it for all joints.
 - `presentationNode.light` (and `camera`, `geometry`, `morpher`) is the node's own object while nothing in it moves; on macOS it's always another one.
 
+- An animation in an archive comes back with its last value and its way of calculating; macOS reads a boolean YES as NO and discrete steps as linear.
+- A damaged `.scnz` gives an error; macOS never returns from some, and gives no error for others. A `.scnz` may not grow past 1 GB.
+- A file that refers to itself through an `SCNReferenceNode` is loaded once. A reference in a file is only followed to another file, never to the network.
+
 As on macOS, `startDelay` is a time on the clock that `CACurrentMediaTime` reads, not a delay, an `animationDidStart` block isn't called, and `animationDidStop` gets no receiver.
 
 What macOS forgets when it copies a light (temperature, shadow map's size, mode and bias, and a few more), a camera (its own projection, the color grading) or a geometry (its program) is forgotten here too.
 
-## Open in parts 1 to 4
+## Open in parts 1 to 5
 
-- Nodes: hit tests, particle systems, `SCNReferenceNode`. They come with their parts.
+- Nodes: hit tests and particle systems. They come with their parts.
 - Actions with a script, and `SCNExportJavaScriptModule`: a script sees all of SceneKit's classes, so they come last.
 - Sounds: AVFAudio's environment places a source by equal power only; the reverb is Finch's, not macOS's.
-- Animations: `animationNamed:` and `animationWithContentsOfURL:`, and a node's animations in its archive. They come with the files. A `CAKeyframeAnimation` with a path, and `valueFunction`, aren't followed.
+- Animations: a `CAKeyframeAnimation` with a path, and `valueFunction`, aren't followed.
 - `SCNSliderConstraint` needs the physics to act, and `SCNAvoidOccluderConstraint` the hit tests.
-- Scenes can't be loaded or written yet, and have no physics world.
+- Scenes can't be read from or written to `.dae` files yet, and have no physics world. An animation of colors isn't kept in an archive (macOS throws an exception there).
 - `SCNText` truncated in the middle keeps a little less text than on macOS (`CTLineCreateTruncatedLine`).
 - An ambient light probe has no `sphericalHarmonicsCoefficients` until there's a renderer to light it.

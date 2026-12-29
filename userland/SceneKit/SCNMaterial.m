@@ -37,7 +37,7 @@ void FSCNDecodeFields(NSCoder *c, id object, const FSCNField *fields, size_t cou
         if (fields[i].kind == 'f') value = @([c decodeDoubleForKey:key]);
         else if (fields[i].kind == 'i') value = @([c decodeIntegerForKey:key]);
         else if (fields[i].kind == 'b') value = @([c decodeBoolForKey:key]);
-        else value = [c decodeObjectOfClass:NSString.class forKey:key];
+        else value = FSCNTake(c, NSString.class, key);
         [object setValue:value forKey:@(fields[i].property)];
     }
 }
@@ -78,6 +78,15 @@ NSColor *FSCNExtendedSRGBA(simd_float4 color)
     __weak id _parent;
     BOOL _hasTransform;
     SCNMatrix4 _transform;
+}
+/* What macOS writes before the key path of a property's animation. */
+- (NSString *)_finchKeyPrefix
+{
+    static NSString *const names[] = { @"emission", @"ambient", @"diffuse", @"specular", @"reflective", @"transparent", @"multiply", @"normal", @"ambientOcclusion", @"selfIllumination", @"metalness", @"roughness" };
+    NSString *name = (NSUInteger)self._finchType < sizeof names / sizeof *names ? names[self._finchType] : self._finchType == FSCNDisplacement ? @"displacement"
+                   : self._finchType == FSCNClearCoat ? @"clearCoat" : self._finchType == FSCNClearCoatRoughness ? @"clearCoatRoughness" : self._finchType == FSCNClearCoatNormal ? @"clearCoatNormal" : nil;
+    if (self._finchType == FSCNBackground) return @"background.";
+    return name ? [NSString stringWithFormat:@"commonProfile.%@.", name] : nil;
 }
 @synthesize contents = _contents, intensity = _intensity, minificationFilter = _minificationFilter, magnificationFilter = _magnificationFilter, mipFilter = _mipFilter;
 @synthesize wrapS = _wrapS, wrapT = _wrapT, mappingChannel = _mappingChannel, textureComponents = _textureComponents, maxAnisotropy = _maxAnisotropy, _finchType = _type;
@@ -150,6 +159,7 @@ FSCN_ANIMATABLE
 + (BOOL)supportsSecureCoding { return YES; }
 - (void)encodeWithCoder:(NSCoder *)c
 {
+    FSCNEncodeAnimations(c, self, self._finchKeyPrefix);
     FSCNEncodeFields(c, self, propertyFields, COUNT(propertyFields));
     [c encodeInteger:_type forKey:@"propertyType"];
     [c encodeBool:_type <= FSCNRoughness || _type == FSCNDisplacement || _type >= FSCNClearCoat forKey:@"isCommonProfileProperty"];
@@ -178,7 +188,7 @@ FSCN_ANIMATABLE
 {
     if (!(self = [self initFinchFor:nil type:[c decodeIntegerForKey:@"propertyType"]])) return nil;
     FSCNDecodeFields(c, self, propertyFields, COUNT(propertyFields));
-    _parent = [c decodeObjectOfClasses:[NSSet setWithObjects:SCNMaterial.class, SCNLight.class, SCNCamera.class, SCNScene.class, nil] forKey:@"parent"];
+    _parent = FSCNTakeAny(c, [NSSet setWithObjects:SCNMaterial.class, SCNLight.class, SCNCamera.class, SCNScene.class, nil], @"parent");
     if ([c containsValueForKey:@"textureComponents"]) _textureComponents = (SCNColorMask)[c decodeIntegerForKey:@"textureComponents"];
     float values[16];
     if (FSCNDecodeFloats(c, @"contentsTransform", values, 16)) {
@@ -186,17 +196,18 @@ FSCN_ANIMATABLE
         _hasTransform = YES;
     }
     if ([c containsValueForKey:@"color"]) {
-        id color = [c decodeObjectOfClasses:[NSSet setWithObjects:NSColor.class, NSData.class, nil] forKey:@"color"];
+        id color = FSCNTakeAny(c, [NSSet setWithObjects:NSColor.class, NSData.class, nil], @"color");
         if ([color isKindOfClass:NSData.class]) color = [NSKeyedUnarchiver unarchivedObjectOfClass:NSColor.class fromData:color error:NULL];
         _contents = color;
     } else if ([c containsValueForKey:@"float"]) _contents = @([c decodeDoubleForKey:@"float"]);
     else if ([c containsValueForKey:@"image"]) {
-        NSDictionary *image = [c decodeObjectOfClasses:[NSSet setWithObjects:NSDictionary.class, NSString.class, NSURL.class, NSData.class, NSNumber.class, NSArray.class, nil] forKey:@"image"];
+        NSDictionary *image = FSCNTakeAny(c, [NSSet setWithObjects:NSDictionary.class, NSString.class, NSURL.class, NSData.class, NSNumber.class, NSArray.class, nil], @"image");
         if ([image isKindOfClass:NSDictionary.class]) {
             id path = image[@"path"], url = image[@"URL"], data = image[@"data"];
             _contents = [url isKindOfClass:NSURL.class] ? url : [path isKindOfClass:NSString.class] ? path : [data isKindOfClass:NSData.class] ? data : nil;
         }
     }
+    FSCNDecodeAnimations(c, self, self._finchKeyPrefix);
     return self;
 }
 @end
@@ -232,13 +243,13 @@ FSCN_ANIMATABLE
 - (instancetype)initWithCoder:(NSCoder *)c
 {
     if (!(self = [super init])) return nil;
-    _owner = [c decodeObjectOfClasses:[NSSet setWithObjects:SCNMaterial.class, SCNGeometry.class, nil] forKey:@"owner"];
-    NSDictionary *modifiers = [c decodeObjectOfClasses:[NSSet setWithObjects:NSDictionary.class, NSString.class, nil] forKey:@"shaderModifiers"];
+    _owner = FSCNTakeAny(c, [NSSet setWithObjects:SCNMaterial.class, SCNGeometry.class, nil], @"owner");
+    NSDictionary *modifiers = FSCNTakeAny(c, [NSSet setWithObjects:NSDictionary.class, NSString.class, nil], @"shaderModifiers");
     if ([modifiers isKindOfClass:NSDictionary.class]) {
         for (id key in modifiers) if (![key isKindOfClass:NSString.class] || ![modifiers[key] isKindOfClass:NSString.class]) return nil;
         _shaderModifiers = [modifiers copy];
     }
-    _program = [c decodeObjectOfClass:SCNProgram.class forKey:@"program"];
+    _program = FSCNTake(c, SCNProgram.class, @"program");
     return self;
 }
 @end
@@ -260,8 +271,9 @@ FSCN_ANIMATABLE
 - (instancetype)initWithCoder:(NSCoder *)c
 {
     if (!(self = [super init])) return nil;
-    semantic = [c decodeObjectOfClass:NSString.class forKey:@"semantic"];
-    options = [c decodeObjectOfClasses:FSCNAttributeClasses() forKey:@"options"];
+    semantic = FSCNTake(c, NSString.class, @"semantic");
+    options = FSCNTakeAny(c, FSCNAttributeClasses(), @"options");
+    if (![options isKindOfClass:NSDictionary.class]) options = nil;
     return self;
 }
 @end
@@ -331,7 +343,7 @@ static const FSCNField programFields[] = {
 {
     if (!(self = [self init])) return nil;
     FSCNDecodeFields(c, self, programFields, COUNT(programFields));
-    NSDictionary *semantics = [c decodeObjectOfClasses:[NSSet setWithObjects:NSDictionary.class, NSString.class, SCNProgramSemanticInfo.class, nil] forKey:@"semanticInfos"];
+    NSDictionary *semantics = FSCNTakeAny(c, [NSSet setWithObjects:NSDictionary.class, NSString.class, SCNProgramSemanticInfo.class, nil], @"semanticInfos");
     if ([semantics isKindOfClass:NSDictionary.class])
         for (id key in semantics) if ([key isKindOfClass:NSString.class] && [semantics[key] isKindOfClass:SCNProgramSemanticInfo.class]) _semantics[key] = semantics[key];
     return self;
@@ -474,6 +486,7 @@ FSCN_SHADABLE
 + (BOOL)supportsSecureCoding { return YES; }
 - (void)encodeWithCoder:(NSCoder *)c
 {
+    FSCNEncodeAnimations(c, self, nil);
     FSCNEncodeFields(c, self, materialFields, COUNT(materialFields));
     [c encodeInteger:_fillMode == SCNFillModeLines ? 1 : 2 forKey:@"fillMode"];
     [c encodeDouble:1 forKey:@"indexOfRefraction"];
@@ -491,12 +504,13 @@ FSCN_SHADABLE
     FSCNDecodeFields(c, self, materialFields, COUNT(materialFields));
     _fillMode = [c decodeIntegerForKey:@"fillMode"] == 1 ? SCNFillModeLines : SCNFillModeFill;
     for (NSString *name in Types()) {
-        SCNMaterialProperty *p = [c decodeObjectOfClass:SCNMaterialProperty.class forKey:name];
+        SCNMaterialProperty *p = FSCNTake(c, SCNMaterialProperty.class, name);
         if (p) _properties[name] = p;
     }
-    _shadable = [c decodeObjectOfClass:SCNShadableHelper.class forKey:@"shadableHelper"];
-    NSDictionary *attributes = [c decodeObjectOfClasses:FSCNAttributeClasses() forKey:@"valuesForUndefinedKeys"];
+    _shadable = FSCNTake(c, SCNShadableHelper.class, @"shadableHelper");
+    NSDictionary *attributes = FSCNTakeAny(c, FSCNAttributeClasses(), @"valuesForUndefinedKeys");
     if ([attributes isKindOfClass:NSDictionary.class]) _attributes = [attributes mutableCopy];
+    FSCNDecodeAnimations(c, self, nil);
     return self;
 }
 @end

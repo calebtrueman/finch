@@ -20,12 +20,12 @@
 @interface SCNActionGroup : SCNAction { @public NSArray<SCNAction *> *_actions; NSMutableIndexSet *_ended; double _last; } @end
 @interface SCNActionRepeat : SCNAction { @public SCNAction *_action; NSUInteger _count, _done; BOOL _forever; double _since; } @end
 
-static double Number(NSCoder *c, NSString *key) { return [[c decodeObjectOfClass:NSNumber.class forKey:key] doubleValue]; }
+static double Number(NSCoder *c, NSString *key) { return [FSCNTake(c, NSNumber.class, key) doubleValue]; }
 static void Encode3(NSCoder *c, NSString *name, simd_float3 v)
 {
-    [c encodeObject:@(v.x) forKey:[name stringByAppendingString:@".x"]];
-    [c encodeObject:@(v.y) forKey:[name stringByAppendingString:@".y"]];
-    [c encodeObject:@(v.z) forKey:[name stringByAppendingString:@".z"]];
+    [c encodeObject:@((double)v.x) forKey:[name stringByAppendingString:@".x"]];
+    [c encodeObject:@((double)v.y) forKey:[name stringByAppendingString:@".y"]];
+    [c encodeObject:@((double)v.z) forKey:[name stringByAppendingString:@".z"]];
 }
 static simd_float3 Float3(SCNVector3 v) { return simd_make_float3((float)v.x, (float)v.y, (float)v.z); }
 static SCNVector3 Vector3(simd_float3 v) { return SCNVector3Make(v.x, v.y, v.z); }
@@ -56,8 +56,9 @@ static SCNVector3 Vector3(simd_float3 v) { return SCNVector3Make(v.x, v.y, v.z);
 {
     [c encodeObject:@(_duration) forKey:@"_duration"];
     [c encodeObject:@(_timingMode) forKey:@"_timingMode"];
-    [c encodeObject:@(-1) forKey:@"_pausedTime"];
-    for (NSString *key in @[ @"_beginTime", @"_finished", @"_isRunning" ]) [c encodeObject:@0 forKey:key];
+    [c encodeObject:@(-1.0) forKey:@"_pausedTime"];
+    [c encodeObject:@0.0 forKey:@"_beginTime"];
+    for (NSString *key in @[ @"_finished", @"_isRunning" ]) [c encodeObject:@NO forKey:key];
 }
 - (instancetype)initWithCoder:(NSCoder *)c
 {
@@ -267,7 +268,7 @@ static NSArray *Copies(NSArray *actions) { return [[NSArray alloc] initWithArray
     Encode3(c, @"_posStart", simd_make_float3(0, 0, 0));
     [c encodeObject:@(_isRelative) forKey:@"_isRelative"];
     [c encodeObject:@(_isReversed) forKey:@"_isReversed"];
-    [c encodeObject:@0 forKey:@"_lastRatio"];
+    [c encodeObject:@0.0 forKey:@"_lastRatio"];
 }
 - (instancetype)initWithCoder:(NSCoder *)c
 {
@@ -318,14 +319,14 @@ static simd_quatf Quaternion(simd_float3 angles)
         simd_float4 q = Quaternion(_angles).vector;
         FSCNEncodeFloats(c, @"_qRot", (const float *)&q, 4);
     }
-    [c encodeObject:@(_angles.x) forKey:@"_rotX"];
-    [c encodeObject:@(_angles.y) forKey:@"_rotY"];
-    [c encodeObject:@(_angles.z) forKey:@"_rotZ"];
+    [c encodeObject:@((double)_angles.x) forKey:@"_rotX"];
+    [c encodeObject:@((double)_angles.y) forKey:@"_rotY"];
+    [c encodeObject:@((double)_angles.z) forKey:@"_rotZ"];
     [c encodeObject:@(_isRelative) forKey:@"_isRelative"];
     [c encodeObject:@(_isReversed) forKey:@"_isReversed"];
     [c encodeObject:@(_isAxisAngle) forKey:@"_isAxisAngle"];
     [c encodeObject:@(_isUnitArc) forKey:@"_isUnitArc"];
-    for (NSString *key in @[ @"_lastRotX", @"_lastRotY", @"_lastRotZ" ]) [c encodeObject:@0 forKey:key];
+    for (NSString *key in @[ @"_lastRotX", @"_lastRotY", @"_lastRotZ" ]) [c encodeObject:@0.0 forKey:key];
 }
 - (instancetype)initWithCoder:(NSCoder *)c
 {
@@ -385,12 +386,12 @@ static simd_quatf Turn(simd_float4 axis, float part)
 - (void)encodeWithCoder:(NSCoder *)c
 {
     [super encodeWithCoder:c];
-    [c encodeObject:@(_target) forKey:@"_scaleTarget"];
-    [c encodeObject:@(_isRelative ? 1 / _target : _target) forKey:@"_scaleTargetReversed"];
+    [c encodeObject:@((double)_target) forKey:@"_scaleTarget"];
+    [c encodeObject:@((double)(_isRelative ? 1 / _target : _target)) forKey:@"_scaleTargetReversed"];
     [c encodeObject:@(_isRelative) forKey:@"_isRelative"];
     [c encodeObject:@(_isReversed) forKey:@"_isReversed"];
-    [c encodeObject:@0 forKey:@"_lastRatio"];
-    [c encodeObject:@0 forKey:@"_deltaScale"];
+    [c encodeObject:@0.0 forKey:@"_lastRatio"];
+    [c encodeObject:@0.0 forKey:@"_deltaScale"];
 }
 - (instancetype)initWithCoder:(NSCoder *)c
 {
@@ -428,10 +429,10 @@ static simd_quatf Turn(simd_float4 axis, float part)
 - (void)encodeWithCoder:(NSCoder *)c
 {
     [super encodeWithCoder:c];
-    [c encodeObject:@(_target) forKey:@"_opacityTarget"];
-    [c encodeObject:@(_back) forKey:@"_opacityTargetReversed"];
-    [c encodeObject:@(_isRelative) forKey:@"_isRelative"];
-    [c encodeObject:@0 forKey:@"_lastOpacity"];
+    [c encodeObject:@((double)_target) forKey:@"_opacityTarget"];
+    [c encodeObject:@((double)_back) forKey:@"_opacityTargetReversed"];
+    [c encodeObject:@(_isRelative ? 1.0 : 0.0) forKey:@"_isRelative"];
+    [c encodeObject:@0.0 forKey:@"_lastOpacity"];
 }
 - (instancetype)initWithCoder:(NSCoder *)c
 {
@@ -496,7 +497,7 @@ static simd_quatf Turn(simd_float4 axis, float part)
 - (void)encodeWithCoder:(NSCoder *)c
 {
     [super encodeWithCoder:c];
-    [c encodeObject:@0 forKey:@"_hasFired"];
+    [c encodeObject:@NO forKey:@"_hasFired"];
 }
 - (BOOL)_isInstant { return YES; }
 - (void)_apply:(float)t node:(SCNNode *)n { [n removeFromParentNode]; }
@@ -543,7 +544,7 @@ static simd_quatf Turn(simd_float4 axis, float part)
 
 static NSArray *Decoded(NSCoder *c)
 {
-    NSArray *actions = [c decodeObjectOfClasses:[NSSet setWithObjects:NSArray.class, SCNAction.class, nil] forKey:@"_actions"];
+    NSArray *actions = FSCNTakeList(c, SCNAction.class, @"_actions");
     if (![actions isKindOfClass:NSArray.class]) return @[];
     for (id a in actions) if (![a isKindOfClass:SCNAction.class]) return @[];
     return actions;
@@ -657,9 +658,9 @@ static NSArray *Reversed(NSArray<SCNAction *> *actions, BOOL order)
 - (instancetype)initWithCoder:(NSCoder *)c
 {
     if (!(self = [super initWithCoder:c])) return nil;
-    _action = [c decodeObjectOfClass:SCNAction.class forKey:@"_repeatedAction"];
+    _action = FSCNTake(c, SCNAction.class, @"_repeatedAction");
     _forever = Number(c, @"_forever") != 0;
-    _count = [[c decodeObjectOfClass:NSNumber.class forKey:@"_timesToRepeat"] unsignedIntegerValue];
+    _count = [FSCNTake(c, NSNumber.class, @"_timesToRepeat") unsignedIntegerValue];
     return self;
 }
 - (SCNAction *)reversedAction

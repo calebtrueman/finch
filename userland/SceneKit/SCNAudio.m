@@ -99,7 +99,7 @@
 }
 - (instancetype)initWithCoder:(NSCoder *)c
 {
-    NSString *name = [c decodeObjectOfClass:NSString.class forKey:@"name"];
+    NSString *name = FSCNTake(c, NSString.class, @"name");
     self = [name isKindOfClass:NSString.class] ? [self initWithFileNamed:name] : [self initWithURL:nil];
     if (!self) return nil;
     _volume = [c decodeFloatForKey:@"volume"];
@@ -232,7 +232,7 @@ static AVAudioEngine *Engine(void)
 - (instancetype)initWithCoder:(NSCoder *)c
 {
     if (!(self = [super initWithCoder:c])) return nil;
-    _source = [c decodeObjectOfClass:SCNAudioSource.class forKey:@"_audioSource"];
+    _source = FSCNTake(c, SCNAudioSource.class, @"_audioSource");
     _wait = [c decodeBoolForKey:@"_wait"];
     return self;
 }

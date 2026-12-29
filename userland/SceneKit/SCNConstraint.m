@@ -32,6 +32,7 @@ FSCN_ANIMATABLE
 + (BOOL)supportsSecureCoding { return YES; }
 - (void)encodeWithCoder:(NSCoder *)c
 {
+    FSCNEncodeAnimations(c, self, nil);
     [c encodeBool:_enabled forKey:@"enabled"];
     [c encodeBool:_incremental forKey:@"incremental"];
     [c encodeDouble:_influenceFactor forKey:@"influenceFactor"];
@@ -42,6 +43,7 @@ FSCN_ANIMATABLE
     if ([c containsValueForKey:@"enabled"]) _enabled = [c decodeBoolForKey:@"enabled"];
     if ([c containsValueForKey:@"incremental"]) _incremental = [c decodeBoolForKey:@"incremental"];
     if ([c containsValueForKey:@"influenceFactor"]) _influenceFactor = [c decodeDoubleForKey:@"influenceFactor"];
+    FSCNDecodeAnimations(c, self, nil);
     return self;
 }
 @end
@@ -87,7 +89,7 @@ VECTOR(worldUp, setWorldUp, _up)
 - (instancetype)initWithCoder:(NSCoder *)c
 {
     if (!(self = [super initWithCoder:c])) return nil;
-    _target = [c decodeObjectOfClass:SCNNode.class forKey:@"target"];
+    _target = FSCNTake(c, SCNNode.class, @"target");
     _gimbalLockEnabled = [c decodeBoolForKey:@"gimbalLockEnabled"];
     Decode3(c, @"targetOffset", &_offset);
     Decode3(c, @"localFront", &_front);
@@ -189,10 +191,10 @@ VECTOR(targetPosition, setTargetPosition, _targetPosition)
 - (instancetype)initWithCoder:(NSCoder *)c
 {
     if (!(self = [super initWithCoder:c])) return nil;
-    _chainRootNode = [c decodeObjectOfClass:SCNNode.class forKey:@"chainRootNode"];
+    _chainRootNode = FSCNTake(c, SCNNode.class, @"chainRootNode");
     Decode3(c, @"ikTarget", &_targetPosition);
     for (int i = 0;; i++) {
-        SCNNode *node = [c decodeObjectOfClass:SCNNode.class forKey:[NSString stringWithFormat:@"node%d", i]];
+        SCNNode *node = FSCNTake(c, SCNNode.class, [NSString stringWithFormat:@"node%d", i]);
         if (!node) break;
         [_angles setObject:@([c decodeDoubleForKey:[NSString stringWithFormat:@"angle%d", i]]) forKey:node];
     }
@@ -231,7 +233,7 @@ VECTOR(targetPosition, setTargetPosition, _targetPosition)
 - (instancetype)initWithCoder:(NSCoder *)c
 {
     if (!(self = [super initWithCoder:c])) return nil;
-    _target = [c decodeObjectOfClass:SCNNode.class forKey:@"target"];
+    _target = FSCNTake(c, SCNNode.class, @"target");
     _minimumDistance = [c decodeDoubleForKey:@"minimumDistance"];
     if ([c containsValueForKey:@"maximumDistance"]) _maximumDistance = [c decodeDoubleForKey:@"maximumDistance"];
     return self;
@@ -285,7 +287,7 @@ VECTOR(scaleOffset, setScaleOffset, _scale)
 - (instancetype)initWithCoder:(NSCoder *)c
 {
     if (!(self = [super initWithCoder:c])) return nil;
-    _target = [c decodeObjectOfClass:SCNNode.class forKey:@"target"];
+    _target = FSCNTake(c, SCNNode.class, @"target");
     _replicatesOrientation = [c decodeBoolForKey:@"replicatesOrientation"];
     _replicatesPosition = [c decodeBoolForKey:@"replicatesPosition"];
     _replicatesScale = [c decodeBoolForKey:@"replicatesScale"];
@@ -406,7 +408,7 @@ VECTOR(offset, setOffset, _offset)
 - (instancetype)initWithCoder:(NSCoder *)c
 {
     if (!(self = [super initWithCoder:c])) return nil;
-    _target = [c decodeObjectOfClass:SCNNode.class forKey:@"target"];
+    _target = FSCNTake(c, SCNNode.class, @"target");
     if ([c containsValueForKey:@"categoryBitMask"]) _occluderCategoryBitMask = (NSUInteger)[c decodeIntegerForKey:@"categoryBitMask"];
     if ([c containsValueForKey:@"bias"]) _bias = [c decodeDoubleForKey:@"bias"];
     return self;

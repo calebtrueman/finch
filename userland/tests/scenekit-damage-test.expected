@@ -1,0 +1,6 @@
+== archives
+whole 1 bytes changed: still here, some read 1, some not 1
+== packed ones
+whole 1 0 259 0 259 0 259 0 259
+== a file that refers to itself
+ 1 nodes 2 1 nodes 3

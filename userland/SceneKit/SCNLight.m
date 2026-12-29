@@ -134,7 +134,7 @@ static void EncodeColor(NSCoder *c, NSColor *color, NSString *key, NSString *pla
 }
 static NSColor *DecodeColor(NSCoder *c, NSString *key, NSString *plain)
 {
-    NSData *data = [c decodeObjectOfClass:NSData.class forKey:key];
+    NSData *data = FSCNTake(c, NSData.class, key);
     NSColor *color = [data isKindOfClass:NSData.class] ? [NSKeyedUnarchiver unarchivedObjectOfClass:NSColor.class fromData:data error:NULL] : nil;
     simd_float4 v;
     if (!color && FSCNDecodeFloats(c, plain, (float *)&v, 4)) color = FSCNExtendedSRGB(v.x, v.y, v.z);
@@ -156,6 +156,7 @@ static void Decode3(NSCoder *c, NSString *name, simd_float3 *v)
 + (BOOL)supportsSecureCoding { return YES; }
 - (void)encodeWithCoder:(NSCoder *)c
 {
+    FSCNEncodeAnimations(c, self, nil);
     FSCNEncodeFields(c, self, lightFields, COUNT(lightFields));
     [c encodeInteger:1 forKey:@"version"];
     EncodeColor(c, _color, @"color", @"scncolor");
@@ -190,18 +191,18 @@ static void Decode3(NSCoder *c, NSString *name, simd_float3 *v)
     FSCNDecodeFields(c, self, lightFields, COUNT(lightFields));
     _color = DecodeColor(c, @"color", @"scncolor") ?: _color;
     _shadowColor = DecodeColor(c, @"shadowColor", @"scnShadowColor") ?: _shadowColor;
-    NSValue *size = [c decodeObjectOfClass:NSValue.class forKey:@"shadowMapSize"];
+    NSValue *size = FSCNTake(c, NSValue.class, @"shadowMapSize");
     if ([size isKindOfClass:NSValue.class] && !strcmp(size.objCType, @encode(NSSize))) _shadowMapSize = size.sizeValue;
     if ([c containsValueForKey:@"shadowSampleCount2"]) _shadowSampleCount = (NSUInteger)[c decodeIntegerForKey:@"shadowSampleCount2"];
     else if ([c containsValueForKey:@"shadowSampleCount"]) _shadowSampleCount = (NSUInteger)[c decodeIntegerForKey:@"shadowSampleCount"];
     _shadowMode = [c decodeBoolForKey:@"usesDeferredShadows"] ? SCNShadowModeDeferred : [c decodeBoolForKey:@"usesModulatedMode"] ? SCNShadowModeModulated : SCNShadowModeForward;
     Decode3(c, @"areaExtents", &_areaExtents);
-    NSArray *vertices = [c decodeObjectOfClasses:[NSSet setWithObjects:NSArray.class, NSValue.class, nil] forKey:@"areaPolygonVertices"];
+    NSArray *vertices = FSCNTakeList(c, NSValue.class, @"areaPolygonVertices");
     if ([vertices isKindOfClass:NSArray.class]) {
         for (id v in vertices) if (![v isKindOfClass:NSValue.class] || strcmp([v objCType], @encode(NSPoint))) return nil;
         _areaPolygonVertices = [vertices copy];
     }
-    _IESProfileURL = [c decodeObjectOfClass:NSURL.class forKey:@"IESProfileURL"];
+    _IESProfileURL = FSCNTake(c, NSURL.class, @"IESProfileURL");
     Decode3(c, @"probeExtents", &_probeExtents);
     Decode3(c, @"probeOffset", &_probeOffset);
     _probeType = [c decodeIntegerForKey:@"probeType"];
@@ -209,8 +210,9 @@ static void Decode3(NSCoder *c, NSString *name, simd_float3 *v)
     _parallaxCorrectionEnabled = [c decodeBoolForKey:@"parallaxCorrectionEnabled"];
     Decode3(c, @"parallaxExtentsFactor", &_parallaxExtentsFactor);
     Decode3(c, @"parallaxCenterOffset", &_parallaxCenterOffset);
-    _gobo = [c decodeObjectOfClass:SCNMaterialProperty.class forKey:@"gobo"];
-    _probeEnvironment = [c decodeObjectOfClass:SCNMaterialProperty.class forKey:@"probeEnvironment"];
+    _gobo = FSCNTake(c, SCNMaterialProperty.class, @"gobo");
+    _probeEnvironment = FSCNTake(c, SCNMaterialProperty.class, @"probeEnvironment");
+    FSCNDecodeAnimations(c, self, nil);
     return self;
 }
 @end
@@ -350,6 +352,7 @@ PROJECTS(double, setOrthographicScale, _orthographicScale)
 + (BOOL)supportsSecureCoding { return YES; }
 - (void)encodeWithCoder:(NSCoder *)c
 {
+    FSCNEncodeAnimations(c, self, nil);
     FSCNEncodeFields(c, self, cameraFields, COUNT(cameraFields));
     [c encodeDouble:self.fieldOfView forKey:@"fov"];
     [c encodeDouble:self.fieldOfView forKey:@"yFov"];
@@ -377,7 +380,8 @@ PROJECTS(double, setOrthographicScale, _orthographicScale)
     float values[16];
     _hasProjection = FSCNDecodeFloats(c, @"projectionTransform", values, 16);
     for (int i = 0; _hasProjection && i < 16; i++) (&_projection.m11)[i] = values[i];
-    _colorGrading = [c decodeObjectOfClass:SCNMaterialProperty.class forKey:@"colorGrading"];
+    _colorGrading = FSCNTake(c, SCNMaterialProperty.class, @"colorGrading");
+    FSCNDecodeAnimations(c, self, nil);
     return self;
 }
 @end

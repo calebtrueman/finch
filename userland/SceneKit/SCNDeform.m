@@ -82,6 +82,7 @@ FSCN_ANIMATABLE
 + (BOOL)supportsSecureCoding { return YES; }
 - (void)encodeWithCoder:(NSCoder *)c
 {
+    FSCNEncodeAnimations(c, self, nil);
     [c encodeObject:_targets forKey:@"targets"];
     if (_weights.count) [c encodeObject:self.weights forKey:@"weights"];
     [c encodeInteger:_calculationMode forKey:@"calculationMode"];
@@ -91,8 +92,8 @@ FSCN_ANIMATABLE
 - (instancetype)initWithCoder:(NSCoder *)c
 {
     if (!(self = [self init])) return nil;
-    NSArray *targets = [c decodeObjectOfClasses:[NSSet setWithObjects:NSArray.class, SCNGeometry.class, nil] forKey:@"targets"];
-    NSArray *weights = [c decodeObjectOfClasses:[NSSet setWithObjects:NSArray.class, NSNumber.class, nil] forKey:@"weights"];
+    NSArray *targets = FSCNTakeList(c, SCNGeometry.class, @"targets");
+    NSArray *weights = FSCNTakeList(c, NSNumber.class, @"weights");
     if ([targets isKindOfClass:NSArray.class]) {
         for (id each in targets) if (![each isKindOfClass:SCNGeometry.class]) return nil;
         self.targets = targets;
@@ -103,6 +104,7 @@ FSCN_ANIMATABLE
     }
     _calculationMode = [c decodeIntegerForKey:@"calculationMode"];
     if ([c containsValueForKey:@"shouldMorphNormals"]) _unifiesNormals = ![c decodeBoolForKey:@"shouldMorphNormals"];
+    FSCNDecodeAnimations(c, self, nil);
     return self;
 }
 @end
@@ -201,11 +203,11 @@ static BOOL DecodeMatrix(NSCoder *c, NSString *key, SCNMatrix4 *m)
 - (instancetype)initWithCoder:(NSCoder *)c
 {
     if (!(self = [self init])) return nil;
-    _baseGeometry = [c decodeObjectOfClass:SCNGeometry.class forKey:@"baseGeometry"];
+    _baseGeometry = FSCNTake(c, SCNGeometry.class, @"baseGeometry");
     DecodeMatrix(c, @"baseGeometryBindTransform", &_bind);
-    _boneWeights = [c decodeObjectOfClass:SCNGeometrySource.class forKey:@"boneWeights"];
-    _boneIndices = [c decodeObjectOfClass:SCNGeometrySource.class forKey:@"boneIndices"];
-    _bones = [c decodeObjectOfClasses:[NSSet setWithObjects:NSArray.class, SCNNode.class, nil] forKey:@"bones"];
+    _boneWeights = FSCNTake(c, SCNGeometrySource.class, @"boneWeights");
+    _boneIndices = FSCNTake(c, SCNGeometrySource.class, @"boneIndices");
+    _bones = FSCNTakeList(c, SCNNode.class, @"bones");
     if (![_bones isKindOfClass:NSArray.class]) return nil;
     NSMutableArray *inverses = [NSMutableArray new];
     for (NSUInteger i = 0; i < _bones.count; i++) {
@@ -214,7 +216,7 @@ static BOOL DecodeMatrix(NSCoder *c, NSString *key, SCNMatrix4 *m)
         [inverses addObject:[NSValue valueWithSCNMatrix4:m]];
     }
     _inverses = inverses;
-    _skeleton = [c decodeObjectOfClass:SCNNode.class forKey:@"skeleton"];
+    _skeleton = FSCNTake(c, SCNNode.class, @"skeleton");
     return Fits(_baseGeometry, _bones, _inverses, _boneWeights, _boneIndices) ? self : nil;
 }
 @end

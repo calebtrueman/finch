@@ -86,13 +86,13 @@ static const size_t sceneFieldCount = sizeof sceneFields / sizeof *sceneFields;
     if ([c containsValueForKey:@"frameRate"]) _attributes[SCNSceneFrameRateAttributeKey] = @([c decodeDoubleForKey:@"frameRate"]);
     float axis[3];
     if (FSCNDecodeFloats(c, @"upAxis", axis, 3)) _attributes[SCNSceneUpAxisAttributeKey] = [NSValue valueWithSCNVector3:SCNVector3Make(axis[0], axis[1], axis[2])];
-    NSData *fog = [c decodeObjectOfClass:NSData.class forKey:@"fogColor"];
+    NSData *fog = FSCNTake(c, NSData.class, @"fogColor");
     if ([fog isKindOfClass:NSData.class]) _fogColor = [NSKeyedUnarchiver unarchivedObjectOfClass:NSColor.class fromData:fog error:NULL] ?: _fogColor;
-    _rootNode = [c decodeObjectOfClass:SCNNode.class forKey:@"rootNode"] ?: _rootNode;
-    NSDictionary *own = [c decodeObjectOfClasses:FSCNAttributeClasses() forKey:@"userAttributes"];
+    _rootNode = FSCNTake(c, SCNNode.class, @"rootNode") ?: _rootNode;
+    NSDictionary *own = FSCNTakeAny(c, FSCNAttributeClasses(), @"userAttributes");
     if ([own isKindOfClass:NSDictionary.class]) [_own addEntriesFromDictionary:own];
-    _background = [c decodeObjectOfClass:SCNMaterialProperty.class forKey:@"background"];
-    _lightingEnvironment = [c decodeObjectOfClass:SCNMaterialProperty.class forKey:@"environment"];
+    _background = FSCNTake(c, SCNMaterialProperty.class, @"background");
+    _lightingEnvironment = FSCNTake(c, SCNMaterialProperty.class, @"environment");
     return self;
 }
 @end

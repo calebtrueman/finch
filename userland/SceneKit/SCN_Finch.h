@@ -57,6 +57,10 @@ void FSCNUnlock(void);
 void FSCNEncodeFloats(NSCoder *c, NSString *key, const float *values, NSUInteger count);
 BOOL FSCNDecodeFloats(NSCoder *c, NSString *key, float *values, NSUInteger count);
 /* The property-list classes, and the ones that attributes may have besides. */
+/* What an archive has for a key, if it is of the class (or a list of them); nil otherwise. */
+id FSCNTake(NSCoder *c, Class class, NSString *key);
+id FSCNTakeAny(NSCoder *c, NSSet<Class> *classes, NSString *key);
+NSArray *FSCNTakeList(NSCoder *c, Class class, NSString *key);
 NSSet<Class> *FSCNAttributeClasses(void);
 
 /*
@@ -221,6 +225,12 @@ void FSCNCommitNow(void);
 - (void)collect:(id<FSCNAnimated>)object paused:(BOOL)paused;
 - (void)run;
 @end
+/* An object's animations in its archive (SCNAnimationArchive.m). The prefix is what macOS writes before their key paths. */
+void FSCNEncodeAnimations(NSCoder *c, id<FSCNAnimated> object, NSString *prefix);
+void FSCNDecodeAnimations(NSCoder *c, id<FSCNAnimated> object, NSString *prefix);
+typedef enum { FSCNUnknownKind, FSCNFloatKind, FSCNBoolKind, FSCNPartKind, FSCNThreeKind, FSCNOtherKind } FSCNPropertyKind;
+/* What a key path from an object leads to: a number, or a part of a vector. */
+FSCNPropertyKind FSCNKindOfProperty(id<FSCNAnimated> object, NSString *path);
 /* What shows of an object: the object itself, unless something moves in it. */
 id FSCNPresented(id<FSCNAnimated> object);
 /* Before a property is changed: in a transaction that takes time, the change will. */
@@ -272,6 +282,9 @@ void FSCNPend(FSCNPlaying *change);
 @property(nonatomic, readonly) NSUInteger _finchVersion;        /* counts the changes */
 - (CAAnimation *)_finchValues;                                  /* the one it was made of */
 - (CAAnimation *)_finchCAAnimation;                             /* a new one, with what is set now */
+@end
+@interface SCNAnimationPlayer ()
+- (void)_finchTake:(SCNAnimation *)animation;       /* one that was read has none yet */
 @end
 @interface SCNAnimationPlayer () <FSCNAnimated> {
 @public

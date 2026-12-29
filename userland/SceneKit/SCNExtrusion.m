@@ -524,7 +524,7 @@ static void EncodePath(NSCoder *c, NSBezierPath *path, NSString *key) { if (path
 static NSBezierPath *DecodePath(NSCoder *c, NSString *key)
 {
     NSSet *classes = [NSSet setWithObjects:NSDictionary.class, NSArray.class, NSValue.class, NSNumber.class, NSString.class, nil];
-    NSDictionary *plist = [c decodeObjectOfClasses:classes forKey:key];
+    NSDictionary *plist = FSCNTakeAny(c, classes, key);
     if (![plist isKindOfClass:NSDictionary.class] || ![plist[@"path"] isKindOfClass:NSArray.class]) return nil;
     NSBezierPath *path = [NSBezierPath bezierPath];
     if ([plist[@"flatness"] isKindOfClass:NSNumber.class]) path.flatness = [plist[@"flatness"] doubleValue];
@@ -784,7 +784,7 @@ static NSArray *Alignments(void) { return @[ @"natural", @"left", @"right", @"ce
 static NSArray *Truncations(void) { return @[ @"none", @"start", @"end", @"middle" ]; }
 static id Unarchive(NSCoder *c, NSString *key, Class class)
 {
-    NSData *data = [c decodeObjectOfClass:NSData.class forKey:key];
+    NSData *data = FSCNTake(c, NSData.class, key);
     return [data isKindOfClass:NSData.class] ? [NSKeyedUnarchiver unarchivedObjectOfClass:class fromData:data error:NULL] : nil;
 }
 - (void)encodeWithCoder:(NSCoder *)c

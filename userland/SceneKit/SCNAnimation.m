@@ -38,7 +38,7 @@
 - (instancetype)initWithCoder:(NSCoder *)c
 {
     if (!(self = [super init])) return nil;
-    NSDictionary *curve = [c decodeObjectOfClasses:[NSSet setWithObjects:NSDictionary.class, NSString.class, NSNumber.class, nil] forKey:@"c3dTimingFunction"];
+    NSDictionary *curve = FSCNTakeAny(c, [NSSet setWithObjects:NSDictionary.class, NSString.class, NSNumber.class, nil], @"c3dTimingFunction");
     _linear = ![curve isKindOfClass:NSDictionary.class];
     for (int i = 0; !_linear && i < 4; i++) {
         NSNumber *part = curve[[NSString stringWithFormat:@"c%d", i]];
@@ -180,13 +180,14 @@ static const FSCNField animationFields[] = {
 - (void)encodeWithCoder:(NSCoder *)c
 {
     FSCNEncodeFields(c, self, animationFields, COUNT(animationFields));
-    if (_timingFunction) [c encodeObject:_timingFunction forKey:@"timingFunction"];
+    [c encodeObject:_timingFunction forKey:@"timingFunction"];
+    if (!_keyPath) [c encodeObject:nil forKey:@"keyPath"];
 }
 - (instancetype)initWithCoder:(NSCoder *)c
 {
     if (!(self = [super init])) return nil;
     FSCNDecodeFields(c, self, animationFields, COUNT(animationFields));
-    _timingFunction = [c decodeObjectOfClass:SCNTimingFunction.class forKey:@"timingFunction"];
+    _timingFunction = FSCNTake(c, SCNTimingFunction.class, @"timingFunction");
     return self;
 }
 @end
@@ -210,6 +211,7 @@ FSCN_ANIMATABLE
     return p;
 }
 - (SCNAnimation *)animation { return _animation; }
+- (void)_finchTake:(SCNAnimation *)animation { _animation = animation; }
 - (CGFloat)speed { return _speed; }
 - (void)setSpeed:(CGFloat)speed { FSCNWillChange(self, @"speed"); _speed = speed; }
 - (CGFloat)blendFactor { return _blendFactor; }

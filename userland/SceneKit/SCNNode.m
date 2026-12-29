@@ -716,9 +716,17 @@ static void Join(simd_float3 *c, float *r, simd_float3 c2, float r2)
 + (BOOL)supportsSecureCoding { return YES; }
 - (void)encodeWithCoder:(NSCoder *)c
 {
+    FSCNEncodeAnimations(c, self, nil);
     FSCNNodeState s = State(self);
     simd_float3 position = s.transform.position, scale = s.transform.scale, euler = s.transform.rotation.xyz;
     simd_float4 rotation = FSCNTransformAxisAngle(&s.transform), orientation = s.transform.rotation;
+    if (MODEL()->_actions.count) {
+        NSMutableDictionary *actions = [NSMutableDictionary new];
+        NSArray *keys = self.actionKeys;
+        for (NSString *key in keys) actions[key] = [self actionForKey:key];
+        [c encodeObject:keys forKey:@"action-keys"];
+        [c encodeObject:actions forKey:@"actions"];
+    }
     if (self.name) [c encodeObject:self.name forKey:@"name"];
     FSCNEncodeFloats(c, @"position", (const float *)&position, 3);
     FSCNEncodeFloats(c, @"rotation", (const float *)&rotation, 4);
@@ -773,7 +781,7 @@ static void Join(simd_float3 *c, float *r, simd_float3 c2, float r2)
     }
     simd_float4x4 pivot;
     if (FSCNDecodeFloats(c, @"pivot", (float *)&pivot, 16)) self.simdPivot = pivot;
-    _name = [c decodeObjectOfClass:NSString.class forKey:@"name"];
+    _name = FSCNTake(c, NSString.class, @"name");
     _own.hidden = [c decodeBoolForKey:@"hidden"];
     if ([c containsValueForKey:@"opacity"]) self.opacity = [c decodeFloatForKey:@"opacity"];
     _renderingOrder = [c decodeIntegerForKey:@"renderingOrder"];
@@ -783,29 +791,37 @@ static void Join(simd_float3 *c, float *r, simd_float3 c2, float r2)
     _paused = [c decodeBoolForKey:@"paused"];
     if ([c containsValueForKey:@"categoryBitMask"]) _categoryBitMask = (NSUInteger)[c decodeIntegerForKey:@"categoryBitMask"];
     _focusBehavior = [c decodeIntegerForKey:@"focusBehavior"];
-    NSValue *lo = [c decodeObjectOfClass:NSValue.class forKey:@"fixedBoundingBoxExtrema[0]"];
-    NSValue *hi = [c decodeObjectOfClass:NSValue.class forKey:@"fixedBoundingBoxExtrema[1]"];
+    NSValue *lo = FSCNTake(c, NSValue.class, @"fixedBoundingBoxExtrema[0]");
+    NSValue *hi = FSCNTake(c, NSValue.class, @"fixedBoundingBoxExtrema[1]");
     if (lo && hi) {
         SCNVector3 a = lo.SCNVector3Value, b = hi.SCNVector3Value;
         [self setBoundingBoxMin:&a max:&b];
     }
-    _light = [c decodeObjectOfClass:SCNLight.class forKey:@"light"];
-    _camera = [c decodeObjectOfClass:SCNCamera.class forKey:@"camera"];
-    _geometry = [c decodeObjectOfClass:SCNGeometry.class forKey:@"geometry"];
-    _skinner = [c decodeObjectOfClass:SCNSkinner.class forKey:@"skinner"];
-    _morpher = [c decodeObjectOfClass:SCNMorpher.class forKey:@"morpher"];
+    _light = FSCNTake(c, SCNLight.class, @"light");
+    _camera = FSCNTake(c, SCNCamera.class, @"camera");
+    _geometry = FSCNTake(c, SCNGeometry.class, @"geometry");
+    _skinner = FSCNTake(c, SCNSkinner.class, @"skinner");
+    _morpher = FSCNTake(c, SCNMorpher.class, @"morpher");
     /* (not there until the physics is) */
     Class body = NSClassFromString(@"SCNPhysicsBody"), field = NSClassFromString(@"SCNPhysicsField");
-    if (body) _physicsBody = [c decodeObjectOfClass:body forKey:@"physicsBody"];
-    if (field) _physicsField = [c decodeObjectOfClass:field forKey:@"physicsField"];
-    _constraints = [c decodeObjectOfClasses:[NSSet setWithObjects:NSArray.class, SCNConstraint.class, nil] forKey:@"constraints"];
-    _filters = [c decodeObjectOfClasses:[NSSet setWithObjects:NSArray.class, CIFilter.class, nil] forKey:@"filters"];
-    NSArray *children = [c decodeObjectOfClasses:[NSSet setWithObjects:NSArray.class, SCNNode.class, nil] forKey:@"childNodes"];
+    if (body) _physicsBody = FSCNTake(c, body, @"physicsBody");
+    if (field) _physicsField = FSCNTake(c, field, @"physicsField");
+    _constraints = FSCNTakeList(c, SCNConstraint.class, @"constraints");
+    _filters = FSCNTakeList(c, CIFilter.class, @"filters");
+    NSArray *children = FSCNTakeList(c, SCNNode.class, @"childNodes");
     if ([children isKindOfClass:NSArray.class])
         for (SCNNode *n in children) if ([n isKindOfClass:SCNNode.class]) [self addChildNode:n];
-    NSDictionary *attributes = [c decodeObjectOfClasses:FSCNAttributeClasses() forKey:@"clientAttributes"];
+    NSDictionary *attributes = FSCNTakeAny(c, FSCNAttributeClasses(), @"clientAttributes");
     if ([attributes isKindOfClass:NSDictionary.class]) _attributes = [attributes mutableCopy];
+    NSArray *keys = FSCNTakeAny(c, FSCNAttributeClasses(), @"action-keys");
+    NSDictionary *actions = FSCNTakeAny(c, [NSSet setWithObjects:NSDictionary.class, NSString.class, SCNAction.class, nil], @"actions");
+    if ([keys isKindOfClass:NSArray.class] && [actions isKindOfClass:NSDictionary.class])
+        for (NSString *key in keys) {
+            SCNAction *action = [key isKindOfClass:NSString.class] ? actions[key] : nil;
+            if ([action isKindOfClass:SCNAction.class]) [self runAction:action forKey:key];
+        }
     _shown = _committed = _own;
+    FSCNDecodeAnimations(c, self, nil);
     return self;
 }
 @end

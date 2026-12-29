@@ -201,6 +201,22 @@ BOOL FSCNDecodeFloats(NSCoder *c, NSString *key, float *values, NSUInteger count
     return YES;
 }
 
+/* An archive may hold a string, a number or data where something else belongs, whatever classes are asked for: nothing is
+ * taken before its class was looked at. */
+id FSCNTakeAny(NSCoder *c, NSSet<Class> *classes, NSString *key)
+{
+    id value = [c decodeObjectOfClasses:classes forKey:key];
+    for (Class one in classes) if ([value isKindOfClass:one]) return value;
+    return nil;
+}
+id FSCNTake(NSCoder *c, Class class, NSString *key) { return FSCNTakeAny(c, [NSSet setWithObject:class], key); }
+NSArray *FSCNTakeList(NSCoder *c, Class class, NSString *key)
+{
+    NSArray *all = [c decodeObjectOfClasses:[NSSet setWithObjects:NSArray.class, class, nil] forKey:key];
+    if (![all isKindOfClass:NSArray.class]) return nil;
+    for (id one in all) if (![one isKindOfClass:class]) return nil;
+    return all;
+}
 NSSet<Class> *FSCNAttributeClasses(void)
 {
     return [NSSet setWithObjects:NSString.class, NSNumber.class, NSData.class, NSDate.class, NSArray.class, NSDictionary.class, NSValue.class,

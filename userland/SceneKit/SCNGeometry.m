@@ -142,8 +142,8 @@ BOOL FSCNSourceVector(SCNGeometrySource *s, NSInteger index, simd_float4 *value)
 - (instancetype)initWithCoder:(NSCoder *)c
 {
     if (!(self = [super init])) return nil;
-    _data = [c decodeObjectOfClass:NSData.class forKey:@"data"] ?: [NSData data];
-    _semantic = [c decodeObjectOfClass:NSString.class forKey:@"semantic"];
+    _data = FSCNTake(c, NSData.class, @"data") ?: [NSData data];
+    _semantic = FSCNTake(c, NSString.class, @"semantic");
     _vectorCount = [c decodeIntegerForKey:@"vectorCount"];
     _floatComponents = [c decodeBoolForKey:@"floatComponents"];
     _componentsPerVector = [c decodeIntegerForKey:@"componentsPerVector"];
@@ -242,7 +242,7 @@ int64_t FSCNElementIndex(SCNGeometryElement *e, NSInteger position)
 - (instancetype)initWithCoder:(NSCoder *)c
 {
     if (!(self = [super init])) return nil;
-    _data = [c decodeObjectOfClass:NSData.class forKey:@"elementData"];
+    _data = FSCNTake(c, NSData.class, @"elementData");
     _primitiveType = [c decodeIntegerForKey:@"primitiveType"];
     _primitiveCount = [c decodeIntegerForKey:@"primitiveCount"];
     _bytesPerIndex = [c decodeIntegerForKey:@"bytesPerIndex"];
@@ -564,6 +564,7 @@ FSCN_ANIMATABLE
 + (BOOL)supportsSecureCoding { return YES; }
 - (void)encodeWithCoder:(NSCoder *)c
 {
+    FSCNEncodeAnimations(c, self, nil);
     if (_name) [c encodeObject:_name forKey:@"name"];
     [c encodeObject:[_materials copy] forKey:@"materials"];
     NSString *prefix = [self.class _finchPrefix];
@@ -599,7 +600,7 @@ FSCN_ANIMATABLE
 }
 static NSArray *Objects(NSCoder *c, NSString *key, Class class)
 {
-    NSArray *a = [c decodeObjectOfClasses:[NSSet setWithObjects:NSArray.class, class, nil] forKey:key];
+    NSArray *a = FSCNTakeList(c, class, key);
     if (![a isKindOfClass:NSArray.class]) return nil;
     for (id o in a) if (![o isKindOfClass:class]) return nil;
     return a;
@@ -607,7 +608,7 @@ static NSArray *Objects(NSCoder *c, NSString *key, Class class)
 - (instancetype)initWithCoder:(NSCoder *)c
 {
     if (!(self = [self init])) return nil;
-    _name = [c decodeObjectOfClass:NSString.class forKey:@"name"];
+    _name = FSCNTake(c, NSString.class, @"name");
     _materials = [NSMutableArray arrayWithArray:Objects(c, @"materials", SCNMaterial.class) ?: @[]];
     NSString *prefix = [self.class _finchPrefix];
     if (prefix) {
@@ -628,18 +629,19 @@ static NSArray *Objects(NSCoder *c, NSString *key, Class class)
     }
     _subdivisionLevel = (NSUInteger)MAX([c decodeIntegerForKey:@"subdivisionLevel"], 0);
     if ([c containsValueForKey:@"wantsAdaptiveSubdivision"]) _wantsAdaptiveSubdivision = [c decodeBoolForKey:@"wantsAdaptiveSubdivision"];
-    _tessellator = [c decodeObjectOfClass:SCNGeometryTessellator.class forKey:@"tessellator"];
+    _tessellator = FSCNTake(c, SCNGeometryTessellator.class, @"tessellator");
     _levelsOfDetail = Objects(c, @"levelsOfDetail", SCNLevelOfDetail.class);
-    _edgeCreasesElement = [c decodeObjectOfClass:SCNGeometryElement.class forKey:@"edgeCreasesElement"];
-    _edgeCreasesSource = [c decodeObjectOfClass:SCNGeometrySource.class forKey:@"edgeCreasesSource"];
-    NSValue *lo = [c decodeObjectOfClass:NSValue.class forKey:@"fixedBoundingBoxExtrema[0]"], *hi = [c decodeObjectOfClass:NSValue.class forKey:@"fixedBoundingBoxExtrema[1]"];
+    _edgeCreasesElement = FSCNTake(c, SCNGeometryElement.class, @"edgeCreasesElement");
+    _edgeCreasesSource = FSCNTake(c, SCNGeometrySource.class, @"edgeCreasesSource");
+    NSValue *lo = FSCNTake(c, NSValue.class, @"fixedBoundingBoxExtrema[0]"), *hi = FSCNTake(c, NSValue.class, @"fixedBoundingBoxExtrema[1]");
     if (lo && hi) {
         SCNVector3 a = lo.SCNVector3Value, b = hi.SCNVector3Value;
         [self setBoundingBoxMin:&a max:&b];
     }
-    _shadable = [c decodeObjectOfClass:SCNShadableHelper.class forKey:@"shadableHelper"];
-    NSDictionary *attributes = [c decodeObjectOfClasses:FSCNAttributeClasses() forKey:@"valuesForUndefinedKeys"];
+    _shadable = FSCNTake(c, SCNShadableHelper.class, @"shadableHelper");
+    NSDictionary *attributes = FSCNTakeAny(c, FSCNAttributeClasses(), @"valuesForUndefinedKeys");
     if ([attributes isKindOfClass:NSDictionary.class]) _attributes = [attributes mutableCopy];
+    FSCNDecodeAnimations(c, self, nil);
     return self;
 }
 @end
@@ -678,7 +680,7 @@ static NSArray *Objects(NSCoder *c, NSString *key, Class class)
 - (instancetype)initWithCoder:(NSCoder *)c
 {
     if (!(self = [super init])) return nil;
-    _geometry = [c decodeObjectOfClass:SCNGeometry.class forKey:@"geometry"];
+    _geometry = FSCNTake(c, SCNGeometry.class, @"geometry");
     _byRadius = [c decodeIntegerForKey:@"mode"] == 1;
     _threshold = [c decodeDoubleForKey:@"threshold"];
     return self;

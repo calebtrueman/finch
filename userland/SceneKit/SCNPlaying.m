@@ -263,6 +263,25 @@ static void Write(FSCNPlace *p)
     @try { if (value) [p->object setValue:value forKey:p->key]; } @catch (NSException *e) {}
 }
 
+FSCNPropertyKind FSCNKindOfProperty(id<FSCNAnimated> object, NSString *path)
+{
+    FSCNPlace p = { .object = nil };
+    id<FSCNAnimated> at = nil;
+    NSString *key = nil;
+    NSArray<NSString *> *parts = nil;
+    if (!path || !Resolve(object, [path componentsSeparatedByString:@"."], &at, &key, &parts)) return FSCNUnknownKind;
+    p.object = at;
+    p.key = key;
+    p.parts = parts;
+    if (!Open(&p) || p.value.kind == FSCNNothing) return FSCNUnknownKind;
+    if (parts.count) return FSCNPartKind;
+    if (![p.now isKindOfClass:NSValue.class]) return FSCNOtherKind;
+    const char *type = [p.now objCType];
+    if (!strcmp(type, @encode(SCNVector3))) return FSCNThreeKind;
+    if (![p.now isKindOfClass:NSNumber.class]) return FSCNOtherKind;
+    return CFGetTypeID((__bridge CFTypeRef)p.now) == CFBooleanGetTypeID() ? FSCNBoolKind : *type == 'd' || *type == 'f' ? FSCNFloatKind : FSCNOtherKind;
+}
+
 #pragma mark - An animation, ready to play
 
 @interface FSCNClip : NSObject {
