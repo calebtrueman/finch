@@ -8,6 +8,10 @@ a Metal 4 queue 0, an acceleration structure 0
 a mesh pipeline, later: 0 1
 setting what isn't there completes: 1
 drawing with mesh functions completes: 0, MTLCommandBufferErrorDomain 7: The software device doesn't support mesh shaders.
+LZBitmap: writing refused, a file not made
+  the plain chunk: status 3, no error; 7 7
+  the compressed chunk: status 2, The file couldn't be loaded.; ee ee
+  both: status 2, The file couldn't be loaded.; 7 ee
 MTLDevice: every method is there
 MTLCommandQueue: every method is there
 MTLCommandBuffer: every method is there

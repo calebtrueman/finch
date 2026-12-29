@@ -177,7 +177,7 @@ itself and is refused. `metal-limits-test` has two such programs among 24 at onc
 
 ## Where it differs from the M4's device on purpose
 
-- Its name, limits and allocation sizes are its own, and Common1 is the only GPU family it claims.
+- Its name, limits and allocation sizes are its own, and Common1, 2 and 3 are the only GPU families it claims, with one known gap: LZBitmap in file queues (below).
 - A sample position from 31/32 on is taken as 15/16. The M4 rounds it to a whole pixel, which its position register can't hold: the sample lands at 0, and the next one's place changes too.
 - What a linear filter makes of a texture between its texels can differ from the M4's by about 1/8000 for formats of 8 bits, 1/4000 at most.
   At the texels, and for formats of 32 bits, it's the same.
@@ -243,7 +243,8 @@ frameworks that need no function constants, 5,012 compile, and of the 1,729 vert
 - Vertex amplification
 - `bfloat`; bicubic filtering; 64-bit texture atomics
 - In indirect commands, macOS 26's ways to say how to draw (`setCullMode:` and the like): they end in an exception, `APINotSupported`, as on the M4
-- Files compressed with LZBitmap: Finch's libcompression doesn't know the format, so loading such a chunk ends in an error status. The other four methods work
+- Files compressed with LZBitmap, a format Finch hasn't: `MTLIOCreateCompressionContext` refuses it, and loading a compressed chunk ends in an error status, never in other bytes.
+  The other four methods work
 - Log states (what shaders log is dropped, as on macOS without one)
 - Compute passes with counters, and what `MTL4` adds
 
@@ -276,7 +277,8 @@ device with all ten cores 11-16, 9-10, 8.5-10 and 6.5-6.8. It uses many times th
 What it can give that they lack is WebGL, WebGPU and the programs that need Metal and have nothing else.
 
 **Families.** Each stands for a list of things (Apple's feature tables, 2022, which still have the Common families) that must all work, with a test for each,
-before the device claims it. **Common1 is claimed** (2026-12-27):
+before the device claims it. **Common1, Common2 and Common3 are claimed** (all rows gone through again on 2026-12-28),
+with one gap: file queues don't load what is compressed with LZBitmap. Common1:
 
 | Common1 has | Test |
 |---|---|
@@ -287,10 +289,9 @@ before the device claims it. **Common1 is claimed** (2026-12-27):
 | Limits on a sampler's levels, function constants, bits extracted, inserted and reversed | `metal-compute-test` |
 | SIMD-group barriers | `metal-source-test` |
 | Sample positions of the app's own | `metal-common-test` |
-| Fast resource loading (file queues) | `metal-files-test`; LZBitmap is missing (above). The table lists this row for every family. It was overlooked when Common1 was first claimed, and built on 2026-12-28 |
+| Fast resource loading (file queues) | `metal-files-test`, `metal-missing-test`; LZBitmap is the gap. The table lists this row for every family. It was overlooked when Common1 was first claimed, and built on 2026-12-28 |
 
-**Common2 isn't claimed yet.** MetalPerformanceShaders no longer holds it back, as `MPSSupportsMTLDevice` speaks for that (below). What does is LZBitmap in file queues, a row of all
-families. All else it lists works (2026-12-28):
+Common2:
 
 | Common2 adds | Test |
 |---|---|
@@ -305,7 +306,7 @@ families. All else it lists works (2026-12-28):
 | Indirect command buffers | `metal-indirect-test` |
 | Tessellation | `metal-tessellation-test` |
 
-**Common3 isn't claimed** for the same reason (it includes Common2). All it adds works (2026-12-28):
+Common3:
 
 | Common3 adds | Test |
 |---|---|

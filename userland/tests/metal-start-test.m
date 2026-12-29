@@ -276,6 +276,33 @@ methods(void)
 }
 #endif
 
+#ifdef MISSING
+/* Files compressed with LZBitmap, which Finch hasn't: none is written, and what one holds compressed ends in an error, not in other bytes. */
+static void
+lzbitmap(void)
+{
+    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"finch-metal-lzbitmap-%d", getpid()]];
+    printf("LZBitmap: writing %s", MTLIOCreateCompressionContext(path.fileSystemRepresentation, MTLIOCompressionMethodLZBitmap, 0) ? "begun" : "refused");
+    printf(", a file %s\n", access(path.fileSystemRepresentation, F_OK) ? "not made" : "made");
+    /* two chunks of 64 bytes: one as it was, one compressed */
+    struct { uint64_t head[3], table[2][3]; uint8_t bytes[128]; } made = {{0xbadc0fee, 64, 2}, {{0, 72, 64}, {1, 136, 64}}, {0}};
+    memset(made.bytes, 7, 64), memset(made.bytes + 64, 9, 64), memcpy(made.bytes + 64, "ZBM\x09", 4);
+    [[NSData dataWithBytes:&made length:sizeof made] writeToFile:path atomically:NO];
+    NSError *e = nil;
+    id<MTLIOFileHandle> h = [dev newIOFileHandleWithURL:[NSURL fileURLWithPath:path] compressionMethod:MTLIOCompressionMethodLZBitmap error:&e];
+    id<MTLIOCommandQueue> q = [dev newIOCommandQueueWithDescriptor:[[MTLIOCommandQueueDescriptor alloc] init] error:NULL];
+    for (int n = 0; h && n < 3; n++) {
+        uint8_t to[128];
+        memset(to, 0xee, sizeof to);
+        id<MTLIOCommandBuffer> b = [q commandBuffer];
+        [b loadBytes:to size:n == 2 ? 128 : 64 sourceHandle:h sourceHandleOffset:n == 1 ? 64 : 0];
+        [b commit], [b waitUntilCompleted];
+        printf("  %s: status %ld, %s; %x %x\n", n == 2 ? "both" : n ? "the compressed chunk" : "the plain chunk", (long)b.status, b.error.localizedDescription.UTF8String ?: "no error", to[0], to[n == 2 ? 64 : 63]);
+    }
+    unlink(path.fileSystemRepresentation);
+}
+#endif
+
 int
 main(void)
 {
@@ -303,7 +330,7 @@ main(void)
             return 1;
         }
 #ifdef MISSING
-        missing(), methods();
+        missing(), lzbitmap(), methods();
 #else
         scopes(), libraries(), archives(), bindings();
 #endif

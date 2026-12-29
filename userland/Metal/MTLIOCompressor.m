@@ -7,8 +7,8 @@
  *   header   magic 0xbadc0fee, the chunks' size before compression, their count
  *   table    for each: 1 if it is compressed, 0 if it is as it was; offset; size
  *
- * A chunk is as it was when compressing it wouldn't make it smaller than the chunk size
- * (or, with LZBitmap, always: Finch's libcompression doesn't write that format).
+ * A chunk is as it was when compressing it wouldn't make it smaller than the chunk size.
+ * Not done: LZBitmap, for which no file is begun.
  */
 #import <Metal/Metal.h>
 #include <compression.h>
@@ -53,7 +53,7 @@ algorithm_for(MTLIOCompressionMethod method, compression_algorithm *algorithm)
     case MTLIOCompressionMethodLZFSE: *algorithm = COMPRESSION_LZFSE; return true;
     case MTLIOCompressionMethodLZ4: *algorithm = COMPRESSION_LZ4_RAW; return true;
     case MTLIOCompressionMethodLZMA: *algorithm = COMPRESSION_LZMA; return true;
-    case MTLIOCompressionMethodLZBitmap: *algorithm = COMPRESSION_LZBITMAP; return true;
+    case MTLIOCompressionMethodLZBitmap: errno = ENOTSUP; return false;   // (Finch hasn't the format)
     }
     return false;
 }

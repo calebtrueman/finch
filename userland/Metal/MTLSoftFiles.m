@@ -102,6 +102,8 @@ struct Chunk { uint64_t compressed, offset, size; };
     const struct Chunk c = _chunks[n];
     if (!c.compressed)
         return from >= c.size || read_at(_file, to, MIN(size, c.size - from), c.offset + from) >= 0;
+    if (_algorithm == COMPRESSION_LZBITMAP)
+        return NO;                               /* (Finch hasn't the format; not left to whatever libcompression is there) */
     const BOOL whole = !from && size == _chunkSize;
     uint8_t *packed = malloc(c.size ?: 1), *plain = whole ? to : malloc(_chunkSize);
     BOOL ok = packed && plain && read_at(_file, packed, c.size, c.offset) == (ssize_t)c.size;

@@ -89,7 +89,7 @@ main(void)
         for (int i = 0; i < Length; i++) data[i] = i / 1000 % 3 == 2 ? (uint8_t)((seed = seed * 1103515245 + 12345) >> 16) : (uint8_t)(i / 64 + 1);
         [[NSData dataWithBytes:data length:Length] writeToURL:file(@"plain") atomically:NO];
         [NSData.data writeToURL:file(@"empty") atomically:NO];
-        static const char *const methods[] = {"zlib", "lzfse", "lz4", "lzma", "lzbitmap"};
+        static const char *const methods[] = {"zlib", "lzfse", "lz4", "lzma"};         /* (LZBitmap: metal-missing-test) */
 
         NSError *e = nil;
         id<MTLIOFileHandle> plain = [dev newIOFileHandleWithURL:file(@"plain") error:&e];
@@ -112,7 +112,7 @@ main(void)
         load("the last byte", serial, plain, Length - 1, 1);
         load("over the end", serial, plain, Length - 100, 200);
         load("after the end", serial, plain, Length + 100, 100);
-        for (int m = 0; m < 5; m++) {
+        for (int m = 0; m < 4; m++) {
             NSURL *u = file(@(methods[m]));
             for (size_t chunk = 0; chunk < 2; chunk++) {
                 MTLIOCompressionContext c = MTLIOCreateCompressionContext(u.fileSystemRepresentation, m, chunk ? 5000 : MTLIOCompressionContextDefaultChunkSize());

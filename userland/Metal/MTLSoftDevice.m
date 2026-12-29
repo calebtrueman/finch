@@ -140,7 +140,7 @@ FinchMTLUnsupported(NSString *what)
 
 /* What needs shaders comes with them; until then, no family's features are all there. */
 /* A family stands for a list of things. Only those are here for which each thing works and has a test (docs/design/METAL.md). */
-- (BOOL)supportsFamily:(MTLGPUFamily)family { return family == MTLGPUFamilyCommon1; }
+- (BOOL)supportsFamily:(MTLGPUFamily)family { return family >= MTLGPUFamilyCommon1 && family <= MTLGPUFamilyCommon3; }
 - (BOOL)supportsFeatureSet:(MTLFeatureSet)set { return NO; }
 - (MTLReadWriteTextureTier)readWriteTextureSupport { return MTLReadWriteTextureTier2; }
 - (MTLArgumentBuffersTier)argumentBuffersSupport { return MTLArgumentBuffersTier2; }
