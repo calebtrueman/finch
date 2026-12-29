@@ -326,7 +326,14 @@ framework has put `CMTime` into `NSValue`, which is CoreMedia's part in Finch.
 What it finds missing is left out of the comparison and runs by name (`missing` in its script). In order of how many
 sites it breaks:
 
-1. WebGL: maps, games, 3D. WebKit is built without ANGLE.
+1. WebGL: maps, games, 3D. WebKit is built without ANGLE. ANGLE was tried alone (28 December, on the Mac): its 341 files
+   build in minutes and it draws on Finch's software Metal device, once it's handed that device and not asked for the
+   family Mac2 (`IsMetalRendererAvailable`, `requireGpuFamily2`, and WebKit's own `platformSupportsMetal`). Fifteen
+   pictures of what WebGL 1 and 2 pages use (mipmaps, four samples, instances, uniform blocks, several targets, transform
+   feedback, shadows, cube, 3D and half-float textures, queries) are the M4's to within 1 or 2 of 255, but for a cube map's
+   corners and a noise that hangs on `sin`'s last bits. At 800 by 600 on a busy M4 a frame took 3 ms with one textured
+   cube, 15 ms with a noise shader over all of it, 49 ms with a hundred small cubes and 111 ms with those in four samples,
+   which is what WebGL asks for by default: many small draws are what is slow.
 2. `getUserMedia` and WebRTC: calls and meetings.
 3. WebM (VP8, VP9) and HEVC: few sites have no other format. AV1 is there.
 4. WebCodecs, WebTransport, WebGPU: sites that use them mostly have another way.
