@@ -47,6 +47,13 @@ func box(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> Path { Path(
         c.fill(box(0, 0, 20, 20), with: .style(blue.opacity(0.5)))
         c.fill(box(20, 0, 20, 20), with: .style(LinearGradient(colors: [red, green], startPoint: .leading, endPoint: .trailing)))
     }
+    // each over the path's own bounds, from end to end
+    canvas("style gradients", [(1, 5), (10, 5), (18, 5), (30, 10), (38, 10), (10, 23), (10, 36), (30, 22), (22, 30), (37, 38)]) { c, s in
+        c.fill(box(0, 0, 20, 20), with: .style(LinearGradient(colors: [red, green], startPoint: .leading, endPoint: .trailing)))
+        c.fill(box(20, 0, 20, 20), with: .style(RadialGradient(colors: [red, green], center: .center, startRadius: 0, endRadius: 10)))
+        c.fill(box(0, 20, 20, 20), with: .style(blue.gradient))
+        c.fill(box(20, 20, 20, 20), with: .style(AngularGradient(colors: [red, green], center: .center)))
+    }
     canvas("even odd", [(3, 3), (20, 20)]) { c, s in
         var path = box(0, 0, 40, 40)
         path.addRect(CGRect(x: 10, y: 10, width: 20, height: 20))

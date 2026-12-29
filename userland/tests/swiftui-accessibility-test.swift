@@ -267,4 +267,29 @@ MainActor.assumeIsolated {
     let pair = children(host(Pair()))
     print("title of content:", pair.last.flatMap { get($0, "accessibilityTitleUIElement") as? NSObject }.flatMap { get($0, "accessibilityValue") } ?? "none")
     print("title for:", (pair.first.flatMap { get($0, "accessibilityServesAsTitleForUIElements") } as? [NSObject])?.map { get($0, "accessibilityValue") ?? "-" } ?? [])
+
+    // where elements are: at their own content, whatever is around it says of them
+    let shape = Rectangle().frame(width: 20, height: 20)
+    func frames(_ name: String, _ view: some View) {
+        func leaves(_ element: NSObject) -> [NSObject] {
+            let children = get(element, "accessibilityChildren") as? [NSObject] ?? []
+            return children.isEmpty ? [element] : children.flatMap(leaves)
+        }
+        let view = host(view) as! NSView, window = view.window!
+        print("frames, \(name):", leaves(view).map { element in
+            typealias Frame = @convention(c) (NSObject, Selector) -> CGRect
+            let selector = NSSelectorFromString("accessibilityFrame")
+            let frame = unsafeBitCast(element.method(for: selector), to: Frame.self)(element, selector)
+            return "\(Int(frame.minX - window.frame.minX)) \(Int(frame.minY - window.frame.minY)) \(Int(frame.width))x\(Int(frame.height))"
+        })
+    }
+    frames("padded", shape.accessibilityElement().padding(10).accessibilityLabel("a").padding(10).accessibilityIdentifier("id"))
+    frames("labelled", shape.accessibilityLabel("a").padding(10).accessibilityIdentifier("id"))
+    frames("two named", VStack(spacing: 0) { shape.accessibilityLabel("a"); shape.accessibilityLabel("b") }.accessibilityIdentifier("id"))
+    frames("button", Button { } label: { shape }.buttonStyle(.plain).padding(10).accessibilityIdentifier("id"))
+    frames("child", Color.red.accessibilityChildren { shape.accessibilityLabel("a") })
+    frames("child of a named view", Color.red.accessibilityChildren { shape.accessibilityElement().accessibilityLabel("a") }.accessibilityIdentifier("id"))
+    frames("text as a child", Color.red.accessibilityChildren { Text("a") })
+    frames("text for a view", Color.red.accessibilityRepresentation { Text("a").accessibilityLabel("x") }.accessibilityIdentifier("id"))
+    frames("button for a view", Color.red.frame(width: 60, height: 40).accessibilityRepresentation { Button("a") {} })
 }

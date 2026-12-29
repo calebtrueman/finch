@@ -366,3 +366,29 @@ extension ForEach {
         self.init(ForEachSectionCollection(view: AnyView(view), content: content), content: content)
     }
 }
+
+// What other frameworks make a ForEach with when its content isn't a view (Swift Charts' marks).
+
+@available(OpenSwiftUI_v7_0, *)
+extension ForEach where ID == Data.Element.ID, Data.Element: Identifiable {
+    @usableFromInline
+    static func create(_ data: Data, content: @escaping (Data.Element) -> Content) -> ForEach<Data, ID, Content> {
+        ForEach(data, idGenerator: .keyPath(\Data.Element.id), content: content)
+    }
+}
+
+@available(OpenSwiftUI_v7_0, *)
+extension ForEach {
+    @usableFromInline
+    static func create(_ data: Data, id: KeyPath<Data.Element, ID>, content: @escaping (Data.Element) -> Content) -> ForEach<Data, ID, Content> {
+        ForEach(data, idGenerator: .keyPath(id), content: content)
+    }
+}
+
+@available(OpenSwiftUI_v7_0, *)
+extension ForEach where Data == Range<Int>, ID == Int {
+    @usableFromInline
+    static func create(_ data: Range<Int>, content: @escaping (Int) -> Content) -> ForEach<Data, ID, Content> {
+        ForEach(data, idGenerator: .offset, content: content)
+    }
+}

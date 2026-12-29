@@ -563,3 +563,12 @@ QuartzCore draws layers through CoreGraphics, and AppKit is Finch's own.
   from it went first, its edge wasn't found through such a reference and stayed, leading to a freed
   subgraph (`swiftui-containers-test` crashed in the VM). Edges are now followed until the memory is
   really gone. The host suite runs that test a second time with guard malloc, which shows it at once.
+- 2026-12-28, for Swift Charts and what it found:
+  - A style gradient in a graphics context is drawn as a gradient over the shape, in the context's
+    own colours, not in its middle colour.
+  - `ForEach.create` makes one of any content, as Charts and other frameworks do for their own.
+  - An element of the accessibility tree is where its own content is, also under padding and
+    identifiers around it; several under one identifier had no place at all. A lone text or control
+    that represents a view, or is its only child, has the view's place. Open: several children given
+    with `accessibilityChildren` begin at the view's corner on macOS, in the middle here; and a plain
+    button with padding in its label has the place of the padded label, on macOS of what is drawn.

@@ -42,6 +42,7 @@ def identifier_end(name, i):
 
 
 CORE = re.compile(r"""_\$s7SwiftUI(10EdgeInsetsV(?=5round|7rounded|12approximates)
+    |7ForEachV(?=6create_2id)
     |4TextV(?=_6format(AcA14TimeDataSource|\w*10Foundation0E5Style\w*16AttributedString))
     |18LocalizedStringKeyV0D13InterpolationV(?=06appendF0_6formatyAA14TimeDataSource))""", re.X)
 

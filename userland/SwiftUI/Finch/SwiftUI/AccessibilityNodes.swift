@@ -86,6 +86,7 @@ extension View {
     /// The control as one element: its children's label, with these properties over them.
     nonisolated func _finchAccessibilityControl(_ configure: (inout AccessibilityProperties) -> Void) -> some View {
         var properties = AccessibilityProperties()
+        properties[AccessibilityProperties._FinchControlKey.self] = true
         configure(&properties)
         return modifier(AccessibilityAttachmentModifier(
             storage: MutableBox(AccessibilityAttachment(properties: properties)), behavior: .combine))
@@ -168,6 +169,11 @@ extension AccessibilityProperties {
         set { self[_FinchRelationsKey.self] = newValue }
     }
 
+    /// What a control says, over what is in it.
+    struct _FinchControlKey: AccessibilityPropertiesKey {
+        static let defaultValue = false
+    }
+
     struct _FinchScrollStatusKey: AccessibilityOptionalPropertiesKey {
         static let valueType = Text.self
     }
@@ -240,9 +246,13 @@ extension AccessibilityNode {
 
     /// In the hosting view, top left origin.
     var _finchFrame: CGRect {
-        for storage in attachmentsStorage.reversed() {
-            if let frame = storage.geometry?.frame { return frame }
-        }
+        // a text or a control that represents a view has the view's place, a shape its own
+        if accessibilityRole() != NSAccessibility.Role.unknown.rawValue, !isContainer,
+           let frame = attachmentsStorage.lazy.compactMap(\.geometry).last(where: \.isRepresentation)?.frame { return frame }
+        // the innermost is the content's own, and a control's is its own and not its label's
+        let control = attachmentsStorage.lastIndex { $0.attachment.properties[AccessibilityProperties._FinchControlKey.self] } ?? 0
+        if let frame = attachmentsStorage[control...].lazy.compactMap(\.geometry?.frame).first { return frame }
+        if let frame = attachmentsStorage.lazy.compactMap(\.geometry?.frame).first { return frame }
         let frames = Self._finchElements(children).map(\._finchFrame)
         return frames.dropFirst().reduce(frames.first ?? .zero) { $0.union($1) }
     }

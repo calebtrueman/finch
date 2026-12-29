@@ -1740,6 +1740,34 @@ extension _FocusableModifier: Sendable {}'''),
             applyPreferredColorScheme()
             invalidateProperties([.transform, .safeArea, .environment])'''),
     # the accessibility tree, given to AppKit (Finch/SwiftUI/AccessibilityNodes.swift)
+    # an element is where its own content is, also under modifiers that say more of it
+    ('SwiftUI/Accessibility/AccessibilityViewModifier.swift',
+     """        if inputs.needsAccessibilityGeometry {
+            inputs.needsAccessibilityGeometry = false
+        }
+""", ""),
+    ('SwiftUI/Accessibility/AccessibilityGeometry.swift',
+     """    var needsUpdateFrame = false
+""", """    var needsUpdateFrame = false
+    /// what a representation stands for is where it is
+    var isRepresentation = false
+"""),
+    ('SwiftUI/Accessibility/AccessibilityGeometry.swift',
+     """        id = node.id
+        value = nodeList""", """        if self.token == nil, kind == .accessibility { node.attachmentsStorage.first { $0.token == token }?.geometry?.isRepresentation = true }
+        id = node.id
+        value = nodeList"""),
+    ('SwiftUI/Accessibility/AccessibilityRepresentation.swift',
+     """                    for: nil,
+                    kind: nil,""", """                    for: nil,
+                    kind: Attribute(value: .accessibility),"""),
+    # a node that is new here has no size or place from before, whether or not those changed
+    ('SwiftUI/Accessibility/AccessibilityGeometry.swift',
+     """        if sizeChanged {
+            node.updateSize""", """        if idChanged || sizeChanged {
+            node.updateSize"""),
+    ('SwiftUI/Accessibility/AccessibilityGeometry.swift',
+     """        if positionChanged || transformChanged {""", """        if idChanged || positionChanged || transformChanged {"""),
     ('SwiftUI/Accessibility/AccessibilityNode.swift',
      '    private var attachmentsStorage: [',
      '    var attachmentsStorage: ['),

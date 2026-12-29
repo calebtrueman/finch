@@ -195,28 +195,7 @@ package struct _FinchGradientPaint: ResolvedPaint, _FinchCGPaint {
     package var isCALayerCompatible: Bool { false }
 
     package func draw(path: Path, style: PathDrawingStyle, in context: GraphicsContext, bounds: CGRect?) {
-        // into a graphics context: the gradient's middle color (graphics contexts draw shadings
-        // through their own backend, which has none yet)
-        if let middle = color(at: 0.5) {
-            context.draw(path, with: .color(middle), style: style)
-        }
-    }
-
-    /// The color at a location, between the stops around it.
-    func color(at t: CGFloat) -> Color.Resolved? {
-        guard let first = stops.first, let last = stops.last else { return nil }
-        if t <= first.location { return first.color }
-        if t >= last.location { return last.color }
-        for (a, b) in zip(stops, stops.dropFirst()) where t <= b.location {
-            let span = b.location - a.location
-            let f = Float(span > 0 ? (t - a.location) / span : 0)
-            return Color.Resolved(
-                linearRed: a.color.linearRed + (b.color.linearRed - a.color.linearRed) * f,
-                linearGreen: a.color.linearGreen + (b.color.linearGreen - a.color.linearGreen) * f,
-                linearBlue: a.color.linearBlue + (b.color.linearBlue - a.color.linearBlue) * f,
-                opacity: a.color.opacity + (b.color.opacity - a.color.opacity) * f)
-        }
-        return last.color
+        context._finchDraw(path, paint: self, style: style, bounds: bounds)
     }
 
     /// CoreGraphics interpolates in sRGB, with colours that aren't premultiplied: for another way,
