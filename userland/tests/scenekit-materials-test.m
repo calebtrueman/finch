@@ -105,5 +105,12 @@ int main(void)
 		k.projectionTransform = SCNMatrix4MakeScale(1, 2, 3); camera("own", k); showArchive(k); camera("again", again(k)); camera("copy", [k copy]); k.zNear = 5; camera("not own", k);
 		k.name = @"K"; k.wantsDepthOfField = YES; k.colorGrading.contents = @"/tmp/none.cube"; k.automaticallyAdjustsZRange = YES; k.wantsHDR = YES; k.bloomIterationCount = 3; k.contrast = .5; showArchive(k); k = [k copy]; showArchive(k); printf("%s", plain(k.description).UTF8String);
 	});
+	section("a camera's angles by their old names", ^{
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+		SCNCamera *k = [SCNCamera camera]; void (^say)(SCNCamera *) = ^(SCNCamera *c) { printf(" (%s %s %s %ld)", number(c.xFov), number(c.yFov), number(c.fieldOfView), (long)c.projectionDirection); };
+		say(k); k.xFov = 40; say(k); k.yFov = 30; say(k); k.xFov = 0; say(k); k.yFov = 0; say(k); k.xFov = 50; say(k); k.fieldOfView = 20; say(k); k.yFov = 70; say(k); k.focalLength = 50; say(k); say([k copy]);
+#pragma clang diagnostic pop
+	});
 	return 0;
 }

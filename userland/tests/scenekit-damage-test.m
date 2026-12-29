@@ -65,6 +65,49 @@ int main(void)
 			[d writeToURL:file(@"b.scnz") atomically:NO]; NSError *e = nil; SCNScene *r = [SCNScene sceneWithURL:file(@"b.scnz") options:nil error:&e]; printf(" %d %ld", r != nil, (long)e.code);
 		}
 	});
+	section("COLLADA files", ^{
+		SCNScene *s = everything(); [s writeToURL:file(@"a.dae") options:nil delegate:nil progressHandler:nil]; NSData *whole = [NSData dataWithContentsOfURL:file(@"a.dae")]; spoil("bytes changed", whole);
+		int read = 0;
+		for (int i = 0; i < 2000; i++) {        /* still XML, with other numbers and names */
+			NSMutableData *d = [whole mutableCopy]; char *p = d.mutableBytes;
+			for (int k = 0; k < 1 + i % 20; k++) for (;;) { NSUInteger at = chance() % d.length; if (isdigit(p[at])) { p[at] = "0123456789-.e "[chance() % 14]; break; } }
+			read += use(d);
+		}
+		printf("; numbers changed: still here, some read %d", read > 0);
+	});
+	section("COLLADA files made to do harm", ^{
+#define DAE(body) @"<COLLADA xmlns=\"http://www.collada.org/2005/11/COLLADASchema\" version=\"1.4.1\">" body @"<scene><instance_visual_scene url=\"#v\"/></scene></COLLADA>"
+		[@"secret" writeToURL:file(@"secret.txt") atomically:NO encoding:NSUTF8StringEncoding error:nil];
+		NSMutableString *twice = [NSMutableString string]; for (int i = 1; i < 64; i++) [twice appendFormat:@"<node id=\"n%d\"><instance_node url=\"#n%d\"/><instance_node url=\"#n%d\"/></node>", i, i - 1, i - 1];
+		NSMutableString *deep = [NSMutableString string]; for (int i = 0; i < 1500; i++) [deep appendString:@"<node>"]; for (int i = 0; i < 1500; i++) [deep appendString:@"</node>"];
+		NSMutableString *deeper = [NSMutableString string]; for (int i = 0; i < 500000; i++) [deeper appendString:@"<node>"];
+		NSString *mesh = DAE(@"<library_geometries><geometry id=\"g\"><mesh><source id=\"p\"><float_array id=\"a\" count=\"9\">0 0 0 1 0 0 0 1 0</float_array><technique_common><accessor source=\"#a\" %@><param name=\"X\" type=\"float\"/><param name=\"Y\" type=\"float\"/><param name=\"Z\" type=\"float\"/></accessor></technique_common></source><vertices id=\"t\"><input semantic=\"POSITION\" source=\"#p\"/></vertices>%@</mesh></geometry></library_geometries><library_visual_scenes><visual_scene id=\"v\"><node><instance_geometry url=\"#g\"/></node></visual_scene></library_visual_scenes>");
+		NSArray *all = @[
+			@[ @"entities that grow", @"<!DOCTYPE COLLADA [<!ENTITY a \"aaaaaaaaaa\"><!ENTITY b \"&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;\"><!ENTITY c \"&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;\">]>" DAE(@"<library_visual_scenes><visual_scene id=\"v\"><node name=\"&c;\"/></visual_scene></library_visual_scenes>") ],
+			@[ @"another file as an entity", [NSString stringWithFormat:@"<!DOCTYPE COLLADA [<!ENTITY x SYSTEM \"%@\">]>" DAE(@"<library_visual_scenes><visual_scene id=\"v\"><node>&x;</node></visual_scene></library_visual_scenes>"), file(@"secret.txt").absoluteString] ],
+			@[ @"a node in itself", DAE(@"<library_nodes><node id=\"a\"><instance_node url=\"#b\"/></node><node id=\"b\"><instance_node url=\"#a\"/></node></library_nodes><library_visual_scenes><visual_scene id=\"v\"><node id=\"c\"><instance_node url=\"#a\"/><instance_node url=\"#c\"/></node></visual_scene></library_visual_scenes>") ],
+			@[ @"doubled 64 times", [NSString stringWithFormat:DAE(@"<library_nodes><node id=\"n0\"/>%@</library_nodes><library_visual_scenes><visual_scene id=\"v\"><node><instance_node url=\"#n63\"/></node></visual_scene></library_visual_scenes>"), twice] ],
+			@[ @"1500 deep", [NSString stringWithFormat:DAE(@"<library_visual_scenes><visual_scene id=\"v\">%@</visual_scene></library_visual_scenes>"), deep] ], @[ @"500000 deep", [NSString stringWithFormat:DAE(@"<library_visual_scenes><visual_scene id=\"v\">%@</visual_scene></library_visual_scenes>"), deeper] ],
+			@[ @"a controller of itself", DAE(@"<library_controllers><controller id=\"k\"><skin source=\"#k\"/></controller></library_controllers><library_visual_scenes><visual_scene id=\"v\"><node><instance_controller url=\"#k\"/></node></visual_scene></library_visual_scenes>") ] ];
+		for (NSArray *one in all) {
+			SCNScene *r = [[SCNSceneSource sceneSourceWithData:[one[1] dataUsingEncoding:NSUTF8StringEncoding] options:nil] sceneWithOptions:nil error:nil]; __block int count = 0, named = 0; [r.rootNode enumerateHierarchyUsingBlock:^(SCNNode *n, BOOL *stop) { count++; named += n.name.length > 0; }];
+			printf(" %s: %d, %d nodes, %d names\n", [one[0] UTF8String], r != nil, count, named);
+		}
+#define INPUT @"<input semantic=\"VERTEX\" source=\"#t\" offset=\"0\"/>"
+		for (NSArray *one in @[ @[ @"count=\"3\" stride=\"3\"", @"<triangles count=\"1\">" INPUT @"<p>0 1 2</p></triangles>" ], @[ @"count=\"3\" stride=\"3\"", @"<triangles count=\"1\">" INPUT @"<p>0 1 3</p></triangles>" ], @[ @"count=\"3\" stride=\"3\"", @"<triangles count=\"1\">" INPUT @"<p>0 1 -1</p></triangles>" ],
+			@[ @"count=\"3\" stride=\"3\"", @"<triangles count=\"1\">" INPUT @"<p>0 1 99999999999999999999</p></triangles>" ], @[ @"count=\"4000000000\" stride=\"3\"", @"<triangles count=\"1\">" INPUT @"<p>0 1 2</p></triangles>" ], @[ @"count=\"3\" stride=\"-3\"", @"<triangles count=\"1\">" INPUT @"<p>0 1 2</p></triangles>" ],
+			@[ @"count=\"3\" stride=\"9223372036854775807\"", @"<triangles count=\"1\">" INPUT @"<p>0 1 2</p></triangles>" ], @[ @"count=\"3\" stride=\"3\" offset=\"8\"", @"<triangles count=\"1\">" INPUT @"<p>0 1 2</p></triangles>" ], @[ @"count=\"3\" stride=\"3\" offset=\"-9\"", @"<triangles count=\"1\">" INPUT @"<p>0 1 2</p></triangles>" ],
+			@[ @"count=\"3\" stride=\"3\"", @"<polylist count=\"1\">" INPUT @"<vcount>400000000</vcount><p>0 1 2</p></polylist>" ], @[ @"count=\"3\" stride=\"3\"", @"<polylist count=\"1\">" INPUT @"<vcount>-3 6</vcount><p>0 1 2</p></polylist>" ], @[ @"count=\"3\" stride=\"3\"", @"<triangles count=\"1\"><input semantic=\"VERTEX\" source=\"#t\" offset=\"4000000000\"/><p>0 1 2</p></triangles>" ] ]) {
+			SCNScene *r = [[SCNSceneSource sceneSourceWithData:[[NSString stringWithFormat:mesh, one[0], one[1]] dataUsingEncoding:NSUTF8StringEncoding] options:nil] sceneWithOptions:nil error:nil]; SCNGeometry *g = r.rootNode.childNodes.firstObject.geometry; printf(" (%d %ld %ld)", r != nil, (long)g.geometrySources.firstObject.vectorCount, (long)g.geometryElementCount);
+		}
+	});
+	section("what COLLADA keeps of an animation", ^{
+		SCNScene *s = [SCNScene scene]; SCNNode *a = [SCNNode node], *b = [SCNNode node]; a.name = @"a"; b.name = @"b"; [s.rootNode addChildNode:a]; [a addChildNode:b];
+		CABasicAnimation *x = [CABasicAnimation animationWithKeyPath:@"position.x"]; x.fromValue = @0; x.toValue = @2; x.duration = 2; [a addAnimation:x forKey:@"slide"]; CABasicAnimation *t = [CABasicAnimation animationWithKeyPath:@"/b.eulerAngles.y"]; t.fromValue = @0; t.toValue = @1; t.duration = .1; [a addAnimation:t forKey:@"turn"];
+		CABasicAnimation *o = [CABasicAnimation animationWithKeyPath:@"opacity"]; o.toValue = @0; o.duration = 1; [b addAnimation:o forKey:@"fade"]; [s writeToURL:file(@"m.dae") options:nil delegate:nil progressHandler:nil];
+		SCNScene *r = [SCNScene sceneWithURL:file(@"m.dae") options:nil error:nil];
+		[r.rootNode enumerateHierarchyUsingBlock:^(SCNNode *n, BOOL *stop) { for (NSString *key in n.animationKeys) for (CAKeyframeAnimation *k in ((CAAnimationGroup *)[n animationForKey:key]).animations) printf(" %s %s %s %s x%lu", n.name.UTF8String, key.UTF8String, k.keyPath.UTF8String, number(k.duration), k.values.count); }];
+	});
 	section("a file that refers to itself", ^{
 		for (NSArray *pair in @[ @[ @"self.scn", @"self.scn" ], @[ @"one.scn", @"two.scn" ], @[ @"two.scn", @"one.scn" ] ]) {
 			SCNScene *s = [SCNScene scene]; SCNReferenceNode *r = [SCNReferenceNode referenceNodeWithURL:file(pair[1])]; r.name = @"inner"; [s.rootNode addChildNode:r]; [s writeToURL:file(pair[0]) options:nil delegate:nil progressHandler:nil];

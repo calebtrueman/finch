@@ -535,6 +535,18 @@ static simd_float4x4 Between(SCNNode *from, SCNNode *to)
         }
     return nil;
 }
+- (SCNNode *)_finchNodeNamed:(NSString *)name
+{
+    return [self.name isEqualToString:name] || [self._finchIdentifier isEqualToString:name] ? self : [self childNodeWithName:name recursively:YES] ?: [self _finchIdentified:name];
+}
+- (SCNNode *)_finchIdentified:(NSString *)name
+{
+    for (SCNNode *n in self.childNodes) {
+        SCNNode *found = [n._finchIdentifier isEqualToString:name] ? n : [n _finchIdentified:name];
+        if (found) return found;
+    }
+    return nil;
+}
 static BOOL Visit(SCNNode *node, void (NS_NOESCAPE ^block)(SCNNode *, BOOL *))
 {
     BOOL stop = NO;
@@ -565,6 +577,7 @@ static BOOL Visit(SCNNode *node, void (NS_NOESCAPE ^block)(SCNNode *, BOOL *))
     SCNNode *c = [[self.class alloc] init], *from = MODEL();
     c->_own = c->_committed = c->_shown = State(self);
     c->_name = from->_name;
+    c._finchIdentifier = from._finchIdentifier;
     c->_light = from->_light;
     c->_camera = from->_camera;
     c->_geometry = from->_geometry;

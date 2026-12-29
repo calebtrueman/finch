@@ -122,6 +122,9 @@ SCNNode *FSCNFirstCamera(SCNNode *root);
 @interface SCNNode ()
 @property(nonatomic, readonly) uint64_t _finchTurn;     /* when it was given its constraints */
 - (FSCNTransform)_finchShownTransform;
+/* What its file calls it; and the node of that name or of that identifier, itself or below it. */
+@property (nonatomic, copy) NSString *_finchIdentifier;
+- (SCNNode *)_finchNodeNamed:(NSString *)name;
 /* What a constraint makes of it; keep: the next frame starts there. */
 - (void)_finchShow:(FSCNTransform)transform keep:(BOOL)keep;
 @end
@@ -225,6 +228,17 @@ void FSCNCommitNow(void);
 - (void)collect:(id<FSCNAnimated>)object paused:(BOOL)paused;
 - (void)run;
 @end
+/* A COLLADA file (SCNColladaReader.m); nil for data that isn't one. Each scene is a new one, the entries stay the same. */
+@interface FSCNCollada : NSObject
+- (instancetype)initWithData:(NSData *)data url:(NSURL *)url options:(NSDictionary *)options;
+- (SCNScene *)sceneWithOptions:(NSDictionary *)options;
+- (id)propertyForKey:(NSString *)key;
+- (NSArray<NSString *> *)identifiersOf:(Class)entries;
+- (id)entry:(NSString *)name of:(Class)entries;
+- (NSArray *)entriesPassing:(BOOL (NS_NOESCAPE ^)(id entry, NSString *identifier, BOOL *stop))test;
+@end
+/* Writes one (SCNColladaWriter.m). */
+BOOL FSCNWriteCollada(SCNScene *scene, NSURL *url, NSDictionary *options, id<SCNSceneExportDelegate> delegate, SCNSceneExportProgressHandler handler);
 /* An object's animations in its archive (SCNAnimationArchive.m). The prefix is what macOS writes before their key paths. */
 void FSCNEncodeAnimations(NSCoder *c, id<FSCNAnimated> object, NSString *prefix);
 void FSCNDecodeAnimations(NSCoder *c, id<FSCNAnimated> object, NSString *prefix);

@@ -221,6 +221,7 @@ static void Decode3(NSCoder *c, NSString *name, simd_float3 *v)
 
 @implementation SCNCamera {
     CGFloat _fieldOfView;
+    double _xFov, _yFov;        /* what the angles were last set to, by way of the old names too */
     BOOL _hasProjection;
     SCNMatrix4 _projection;
     SCNMaterialProperty *_colorGrading;
@@ -257,7 +258,7 @@ static const FSCNField cameraFields[] = {
 - (instancetype)init
 {
     if ((self = [super init])) {
-        _fieldOfView = 60;
+        _fieldOfView = _yFov = 60;
         _sensorHeight = 24;
         _zNear = _orthographicScale = _whitePoint = _vignettingIntensity = _colorFringeIntensity = _saturation = _grainScale = 1;
         _zFar = 100;
@@ -284,9 +285,30 @@ static const FSCNField cameraFields[] = {
 }
 /* The lens keeps its focal length when the sensor changes. */
 - (CGFloat)fieldOfView { return _fieldOfView; }
-- (void)setFieldOfView:(CGFloat)angle { _fieldOfView = angle; _hasProjection = NO; }
+- (void)setFieldOfView:(CGFloat)angle
+{
+    _fieldOfView = angle;
+    _hasProjection = NO;
+    *(_projectionDirection == SCNCameraProjectionDirectionHorizontal ? &_xFov : &_yFov) = angle;
+}
+/* The names from before macOS 10.13: an angle and the way it goes in one. 0 changes nothing. */
+- (double)xFov { return _xFov; }
+- (double)yFov { return _yFov; }
+- (void)setXFov:(double)angle { [self _finchAngle:angle across:YES]; }
+- (void)setYFov:(double)angle { [self _finchAngle:angle across:NO]; }
+- (void)_finchAngle:(double)angle across:(BOOL)across
+{
+    *(across ? &_xFov : &_yFov) = angle;
+    if (angle == 0) return;
+    self.projectionDirection = across ? SCNCameraProjectionDirectionHorizontal : SCNCameraProjectionDirectionVertical;
+    self.fieldOfView = angle;
+}
 - (CGFloat)focalLength { return _sensorHeight / 2 / tan(_fieldOfView * M_PI / 360); }
-- (void)setFocalLength:(CGFloat)length { self.fieldOfView = 2 * atan(_sensorHeight / 2 / length) * 180 / M_PI; }
+- (void)setFocalLength:(CGFloat)length
+{
+    _fieldOfView = 2 * atan(_sensorHeight / 2 / length) * 180 / M_PI;
+    _hasProjection = NO;
+}
 - (void)setSensorHeight:(CGFloat)height
 {
     CGFloat length = self.focalLength;
@@ -326,7 +348,9 @@ PROJECTS(double, setOrthographicScale, _orthographicScale)
 {
     SCNCamera *k = [[self.class alloc] init];
     FSCNCopyFields(self, k, cameraFields, COUNT(cameraFields));
-    k->_fieldOfView = _fieldOfView;
+    k->_projectionDirection = _projectionDirection;
+    k->_xFov = k->_yFov = 0;
+    k.fieldOfView = _fieldOfView;
     /* A projection of the app's own and the color grading stay behind, as on macOS. */
     return k;
 }
@@ -376,7 +400,10 @@ PROJECTS(double, setOrthographicScale, _orthographicScale)
     if (!(self = [self init])) return nil;
     FSCNDecodeFields(c, self, cameraFields, COUNT(cameraFields));
     if ([c containsValueForKey:@"fov"]) _fieldOfView = [c decodeDoubleForKey:@"fov"];
-    else if ([c containsValueForKey:@"yFov"]) _fieldOfView = [c decodeDoubleForKey:@"yFov"];
+    else {      /* a file from before 10.13 */
+        self.yFov = [c decodeDoubleForKey:@"yFov"];
+        self.xFov = [c decodeDoubleForKey:@"xFov"];
+    }
     float values[16];
     _hasProjection = FSCNDecodeFloats(c, @"projectionTransform", values, 16);
     for (int i = 0; _hasProjection && i < 16; i++) (&_projection.m11)[i] = values[i];

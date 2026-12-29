@@ -199,7 +199,13 @@ static BOOL Resolve(id<FSCNAnimated> from, NSArray<NSString *> *path, id<FSCNAni
     for (; at && i + 1 < path.count; i++) {
         NSString *name = path[i];
         if ([at isKindOfClass:SCNNode.class]) {
-            if ([name hasPrefix:@"/"]) at = [at childNodeWithName:[name substringFromIndex:1] recursively:YES];
+            if ([name hasPrefix:@"/"]) {        /* a node by its name, or this one; the name may have dots */
+                SCNNode *top = at;
+                NSString *full = [name substringFromIndex:1];
+                NSUInteger last = i;
+                for (at = [top _finchNodeNamed:full]; !at && last + 2 < path.count; at = [top _finchNodeNamed:full]) full = [full stringByAppendingFormat:@".%@", path[++last]];
+                if (at) i = last;
+            }
             else if ([@[ @"light", @"camera", @"geometry", @"morpher" ] containsObject:name]) at = [at valueForKey:name];
             else if ([name isEqualToString:@"transform"]) {
                 NSString *part = @{ @"translation": @"position", @"scale": @"scale", @"rotation": @"rotation", @"quaternion": @"orientation" }[path[i + 1]];
@@ -227,6 +233,7 @@ static BOOL Resolve(id<FSCNAnimated> from, NSArray<NSString *> *path, id<FSCNAni
     if (!at || i >= path.count) return NO;
     *object = at;
     *key = path[i];
+    if ([at isKindOfClass:SCNNode.class]) *key = @{ @"translation": @"position", @"quaternion": @"orientation" }[path[i]] ?: path[i];
     *parts = [path subarrayWithRange:NSMakeRange(i + 1, path.count - i - 1)];
     return YES;
 }

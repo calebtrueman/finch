@@ -101,6 +101,7 @@ build/userland/finch-scenekit-animation-test /usr/local/bin/finch-scenekit-anima
 build/userland/finch-scenekit-constraints-test /usr/local/bin/finch-scenekit-constraints-test
 build/userland/finch-scenekit-sound-test /usr/local/bin/finch-scenekit-sound-test
 build/userland/finch-scenekit-files-test /usr/local/bin/finch-scenekit-files-test
+build/userland/finch-scenekit-collada-test /usr/local/bin/finch-scenekit-collada-test
 build/userland/finch-scenekit-damage-test /usr/local/bin/finch-scenekit-damage-test
 build/userland/finch-foundation-data-errors-test /usr/local/bin/finch-foundation-data-errors-test
 build/userland/finch-spritekit-node-test /usr/local/bin/finch-spritekit-node-test

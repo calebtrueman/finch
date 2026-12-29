@@ -1,6 +1,6 @@
 # SceneKit
 
-Finch's SceneKit will be its own, in Objective-C and C++ (`userland/SceneKit`), with the whole public API of the SDK baseline: 1,271 items, 27 more in the Swift overlay. **Status: parts 1 to 3 are built, and of part 4 the actions, the animations and the constraints, which run on a renderer's clock (`updateAtTime:`), and the sounds. Of part 5 scenes are written to and read from `.scn` and `.scnz` files. Nothing is drawn yet.** 830 of the 1,271 items are there. Four of the apps that were checked need it: Preview, Photo Booth, Books and Audio MIDI Setup.
+Finch's SceneKit will be its own, in Objective-C and C++ (`userland/SceneKit`), with the whole public API of the SDK baseline: 1,271 items, 27 more in the Swift overlay. **Status: parts 1 to 3 are built, and of part 4 the actions, the animations and the constraints, which run on a renderer's clock (`updateAtTime:`), and the sounds. Of part 5 scenes are written to and read from `.scn`, `.scnz` and COLLADA (`.dae`) files. Nothing is drawn yet.** 832 of the 1,271 items are there. Four of the apps that were checked need it: Preview, Photo Booth, Books and Audio MIDI Setup.
 
 ## Parts, in order
 
@@ -52,7 +52,7 @@ Bullet 3.25 (zlib licence), of which only `LinearMath`, `BulletCollision` and `B
 
 ## Rules
 
-- Files are untrusted. Archives are read with secure coding and a fixed list of classes. Counts, offsets and strides of a geometry are checked against its data before anything uses them, and a `.dae` can't bring in other files by entity or by a path outside its folder.
+- Files are untrusted. Archives are read with secure coding and a fixed list of classes. Counts, offsets and strides of a geometry are checked against its data before anything uses them, and a `.dae` that defines entities is refused. A picture that a file names is only a reference until something draws it, and pictures are only loaded from files, never from the network.
 - `javaScriptContext` export is there as JavaScriptCore allows.
 - What isn't there yet is left out and listed, not stubbed.
 
@@ -75,6 +75,10 @@ Bullet 3.25 (zlib licence), of which only `LinearMath`, `BulletCollision` and `B
 - A damaged `.scnz` gives an error; macOS never returns from some, and gives no error for others. A `.scnz` may not grow past 1 GB.
 - A file that refers to itself through an `SCNReferenceNode` is loaded once. A reference in a file is only followed to another file, never to the network.
 
+- Something below a node with a light or a camera keeps its place when a `.dae` file is turned upright (`SCNSceneSourceConvertToYUpKey`); macOS turns it twice.
+- A `.dae` file's colors given as parameters (`<param ref>`) are read; on macOS they are black. An infinite or missing number is 0.
+- A `.dae` that Finch writes is one XML document whatever lights are in it (macOS closes elements too soon with area and IES lights), keeps geometries' names, polygons, and all animations of nodes' places as matrices, and names its bones and skeleton. Transparent colors come back as they were. macOS reads these files as Finch does.
+
 As on macOS, `startDelay` is a time on the clock that `CACurrentMediaTime` reads, not a delay, an `animationDidStart` block isn't called, and `animationDidStop` gets no receiver.
 
 What macOS forgets when it copies a light (temperature, shadow map's size, mode and bias, and a few more), a camera (its own projection, the color grading) or a geometry (its program) is forgotten here too.
@@ -86,6 +90,7 @@ What macOS forgets when it copies a light (temperature, shadow map's size, mode 
 - Sounds: AVFAudio's environment places a source by equal power only; the reverb is Finch's, not macOS's.
 - Animations: a `CAKeyframeAnimation` with a path, and `valueFunction`, aren't followed.
 - `SCNSliderConstraint` needs the physics to act, and `SCNAvoidOccluderConstraint` the hit tests.
-- Scenes can't be read from or written to `.dae` files yet, and have no physics world. An animation of colors isn't kept in an archive (macOS throws an exception there).
+- Scenes have no physics world. An animation of colors isn't kept in an archive (macOS throws an exception there).
+- A `.dae` file: bump maps come from `<extra>` only, animated lights, cameras and morph weights aren't read, and Bezier curves are read as straight lines (all as on macOS). `SCNSceneSourceCheckConsistencyKey` and `SCNSceneSourceStrictConformanceKey` do nothing. Points, metalness and roughness have no place in what is written.
 - `SCNText` truncated in the middle keeps a little less text than on macOS (`CTLineCreateTruncatedLine`).
 - An ambient light probe has no `sphericalHarmonicsCoefficients` until there's a renderer to light it.

@@ -105,6 +105,8 @@ static NSData *Inflated(NSData *data)
 
 @implementation SCNSceneSource {
     NSDictionary *_options;
+    FSCNCollada *_collada;
+    BOOL _parsed;
 }
 @synthesize url = _url, data = _data;
 + (instancetype)sceneSourceWithURL:(NSURL *)url options:(NSDictionary *)options { return [[self alloc] initWithURL:url options:options]; }
@@ -127,25 +129,50 @@ static NSData *Inflated(NSData *data)
 {
     return _url ? [NSString stringWithFormat:@"<%@: %p | URL='%@'>", self.class, self, _url] : [NSString stringWithFormat:@"<%@: %p | data=%lu bytes>", self.class, self, (unsigned long)_data.length];
 }
-- (SCNScene *)_finchScene:(NSError **)error
+/* The file's bytes, as they are. */
+- (NSData *)_finchBytes:(NSError **)error
 {
-    NSData *data = _data;
-    BOOL packed = [_url.pathExtension.lowercaseString isEqualToString:@"scnz"];
-    if (!data) {
-        NSError *unread = nil;
-        NSString *kind = _url.pathExtension.lowercaseString;
-        data = [NSData dataWithContentsOfURL:_url options:NSDataReadingMappedIfSafe error:&unread];
-        if (!data) {
-            NSMutableDictionary *info = [unread.userInfo mutableCopy] ?: [NSMutableDictionary new];
-            info[NSURLErrorKey] = _url;
-            *error = [NSError errorWithDomain:unread.domain ?: NSCocoaErrorDomain code:unread ? unread.code : NSFileReadUnknownError userInfo:info];
+    if (_data) return _data;
+    NSError *unread = nil;
+    NSData *data = [NSData dataWithContentsOfURL:_url options:NSDataReadingMappedIfSafe error:&unread];
+    if (data) return data;
+    NSMutableDictionary *info = [unread.userInfo mutableCopy] ?: [NSMutableDictionary new];
+    info[NSURLErrorKey] = _url;
+    if (error) *error = [NSError errorWithDomain:unread.domain ?: NSCocoaErrorDomain code:unread ? unread.code : NSFileReadUnknownError userInfo:info];
+    return nil;
+}
+/* The COLLADA file that this is; nil if it isn't one. It is parsed once, for its scenes, properties and entries. */
+- (FSCNCollada *)_finchCollada
+{
+    @synchronized (self) {
+        if (_parsed) return _collada;
+        NSData *data = _url && ![_url.pathExtension.lowercaseString isEqualToString:@"dae"] ? nil : [self _finchBytes:NULL];
+        if (data && !IsArchive(data)) _collada = [[FSCNCollada alloc] initWithData:data url:_url options:nil];
+        _parsed = data != nil;
+        return _collada;
+    }
+}
+- (SCNScene *)_finchScene:(NSDictionary *)options error:(NSError **)error
+{
+    NSString *kind = _url.pathExtension.lowercaseString;
+    BOOL packed = [kind isEqualToString:@"scnz"];
+    NSData *data = [self _finchBytes:error];
+    if (!data) return nil;
+    if (_url ? [kind isEqualToString:@"dae"] : !IsArchive(data)) {
+        FSCNCollada *file = self._finchCollada;
+        if (!file) {
+            *error = Unopened(_url, NSFileReadNoSuchFileError, @"The file isn't a COLLADA document that SceneKit can read.");
             return nil;
         }
-        if (packed) data = Inflated(data);
-        else if (![kind isEqualToString:@"scn"]) {
-            *error = Unopened(_url, IsArchive(data) ? NSFileReadCorruptFileError : NSCoderReadCorruptError, @"SceneKit can't read files of this kind.");
-            return nil;
-        }
+        SCNScene *scene;
+        @synchronized (file) { scene = [file sceneWithOptions:options]; }
+        if (!scene) *error = Unopened(_url, NSFileReadCorruptFileError, @"The file has no scene.");
+        return scene;
+    }
+    if (packed) data = Inflated(data);
+    else if (_url && ![kind isEqualToString:@"scn"]) {
+        *error = Unopened(_url, IsArchive(data) ? NSFileReadCorruptFileError : NSCoderReadCorruptError, @"SceneKit can't read files of this kind.");
+        return nil;
     }
     SCNScene *scene = IsArchive(data) ? SceneOf(data) : nil;
     if (!scene) *error = _url ? Unopened(_url, data.length || packed ? NSFileReadCorruptFileError : NSCoderReadCorruptError, IsArchive(data) ? nil : @"Unknown or missing file") : Unopened(nil, NSFileReadNoSuchFileError, @"The data isn't a scene that SceneKit can read.");
@@ -154,23 +181,46 @@ static NSData *Inflated(NSData *data)
 - (SCNScene *)sceneWithOptions:(NSDictionary *)options error:(NSError **)error
 {
     NSError *own = nil;
-    SCNScene *scene = [self _finchScene:&own];
+    SCNScene *scene = [self _finchScene:options error:&own];
     if (error) *error = scene ? nil : own;
     return scene;
 }
 - (SCNScene *)sceneWithOptions:(NSDictionary *)options statusHandler:(SCNSceneSourceStatusHandler)handler
 {
     NSError *error = nil;
-    BOOL stop = NO;
-    SCNScene *scene = [self _finchScene:&error];
-    if (!scene && handler) handler(1, SCNSceneSourceStatusError, error, &stop);
-    return scene;
+    __block BOOL stop = NO;
+    BOOL told = handler && (_url ? [_url.pathExtension.lowercaseString isEqualToString:@"dae"] : !IsArchive(_data));
+    void (^tell)(float, SCNSceneSourceStatus) = ^(float progress, SCNSceneSourceStatus status) { if (told && !stop) handler(progress, status, nil, &stop); };
+    tell(0, SCNSceneSourceStatusParsing);
+    tell(0, SCNSceneSourceStatusParsing);
+    if (stop) return nil;
+    SCNScene *scene = [self _finchScene:options error:&error];
+    if (!scene) {
+        if (handler) handler(told ? 0 : 1, SCNSceneSourceStatusError, error, &stop);
+        return nil;
+    }
+    tell(.5, SCNSceneSourceStatusProcessing);
+    tell(.7f, SCNSceneSourceStatusProcessing);
+    tell(1, SCNSceneSourceStatusComplete);
+    return stop ? nil : scene;
 }
 /* (an archive of a scene has no asset and no library: macOS finds nothing there either) */
-- (id)propertyForKey:(NSString *)key { return nil; }
-- (id)entryWithIdentifier:(NSString *)uid withClass:(Class)entryClass { return nil; }
-- (NSArray<NSString *> *)identifiersOfEntriesWithClass:(Class)entryClass { return @[]; }
-- (NSArray *)entriesPassingTest:(BOOL (NS_NOESCAPE ^)(id, NSString *, BOOL *))predicate { return @[]; }
+- (id)propertyForKey:(NSString *)key { return key ? [self._finchCollada propertyForKey:key] : nil; }
+- (id)entryWithIdentifier:(NSString *)uid withClass:(Class)entryClass
+{
+    FSCNCollada *file = uid ? self._finchCollada : nil;
+    @synchronized (file) { return [file entry:uid of:entryClass]; }
+}
+- (NSArray<NSString *> *)identifiersOfEntriesWithClass:(Class)entryClass
+{
+    FSCNCollada *file = self._finchCollada;
+    @synchronized (file) { return [file identifiersOf:entryClass] ?: @[]; }
+}
+- (NSArray *)entriesPassingTest:(BOOL (NS_NOESCAPE ^)(id, NSString *, BOOL *))predicate
+{
+    FSCNCollada *file = self._finchCollada;
+    @synchronized (file) { return [file entriesPassing:predicate] ?: @[]; }
+}
 @end
 
 #pragma mark - Scenes
@@ -189,6 +239,7 @@ static NSData *Inflated(NSData *data)
     NSError *error = nil;
     NSString *kind = url.pathExtension.lowercaseString;
     BOOL packed = [kind isEqualToString:@"scnz"], stop = NO, written = NO;
+    if ([kind isEqualToString:@"dae"]) return FSCNWriteCollada(self, url, options, delegate, handler);
     if (packed || [kind isEqualToString:@"scn"]) {
         SCNKeyedArchiver *to = [[SCNKeyedArchiver alloc] initRequiringSecureCoding:NO];
         [to encodeObject:self forKey:NSKeyedArchiveRootObjectKey];
