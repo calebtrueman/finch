@@ -220,6 +220,8 @@ url_error(NSInteger code, NSURL *url, NSString *underlying, NSInteger under)
     NSURLResponse *response;
     NSMutableData *data;
     void (^done)(AVFAnswer *, NSError *);
+    CFAbsoluteTime asked;
+    NSString *address; /* the server's */
 }
 @end
 @implementation AVFAnswer
@@ -242,6 +244,7 @@ url_error(NSInteger code, NSURL *url, NSString *underlying, NSInteger under)
 {
     AVFAnswer *a = [AVFAnswer new];
     a->data = [NSMutableData data];
+    a->asked = CFAbsoluteTimeGetCurrent();
     a->done = [done copy];
     @synchronized(self) {
         [_answers setObject:a forKey:task];
@@ -278,6 +281,12 @@ url_error(NSInteger code, NSURL *url, NSString *underlying, NSInteger under)
     if (a)
         [a->data appendData:data];
 }
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didFinishCollectingMetrics:(NSURLSessionTaskMetrics *)metrics
+{
+    AVFAnswer *a = [self answerFor:task ended:NO];
+    if (a)
+        a->address = metrics.transactionMetrics.lastObject.remoteAddress;
+}
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error
 {
     AVFAnswer *a = [self answerFor:task ended:YES];
@@ -298,6 +307,7 @@ url_error(NSInteger code, NSURL *url, NSString *underlying, NSInteger under)
     NSURLSession *_session, *_own;
     AVFSessionBridge *_bridge;
     NSOperationQueue *_bridgeQueue;
+    AVFTransfer *_transfer;
     NSString *_playback;            /* the X-Playback-Session-Id */
 
     /* (all of these on _queue) */
@@ -428,6 +438,7 @@ url_error(NSInteger code, NSURL *url, NSString *underlying, NSInteger under)
 {
     AVFLoaded *loaded = [AVFLoaded new];
     loaded->data = data;
+    loaded->transfer = _transfer;
     loaded->type = _options[AVURLAssetOverrideMIMETypeKey] ?: _type;
     loaded->resolved = _resolved ?: _url;
     [self tell:loaded];
@@ -570,6 +581,12 @@ url_error(NSInteger code, NSURL *url, NSString *underlying, NSInteger under)
             [self fail:url_error(NSURLErrorNetworkConnectionLost, _resolved, nil, 0)];
             return;
         }
+        AVFTransfer *t = _transfer = [AVFTransfer new];
+        t->url = _url;
+        t->address = a->address;
+        t->session = _playback;
+        t->bytes = (int64_t)a->data.length;
+        t->seconds = CFAbsoluteTimeGetCurrent() - a->asked;
         [self have:a->data];
         return;
     }

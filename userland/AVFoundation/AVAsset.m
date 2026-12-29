@@ -716,6 +716,12 @@ says_color(NSArray *descriptions, BOOL hdr)
 /* (only a format reader from outside the system says one) */
 - (NSURL *)sidecarURL { return nil; }
 - (AVAssetResourceLoader *)resourceLoader { return _loader; }
+- (AVFTransfer *)_finchTransfer /* (AVPlayerItemLogs.m) */
+{
+    @synchronized(self) {
+        return _loaded ? _loaded->transfer : nil;
+    }
+}
 - (NSURL *)resolvedURL
 {
     @synchronized(self) {

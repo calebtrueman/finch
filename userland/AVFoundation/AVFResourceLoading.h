@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /* How AVURLAsset gets media that isn't in a file (AVAssetResourceLoader.m). */
-#import <AVFoundation/AVFoundation.h>
+#import "AVFPlaybackLog.h"
 
 /* What was loaded: the media's bytes, or an error for the asset's own. */
 @interface AVFLoaded : NSObject {
@@ -9,6 +9,7 @@
     NSString *type;        /* a MIME type or a uniform type identifier, or nil */
     NSURL *resolved;       /* where it was in the end */
     NSError *error;
+    AVFTransfer *transfer; /* how it came, from a server */
 }
 @end
 

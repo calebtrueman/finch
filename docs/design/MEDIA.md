@@ -183,8 +183,7 @@ audio stored in memory and files; hardware playback and recording remain open.
    Finch should distribute its
    source-built H.264 implementation.
 4. **AVFoundation**: composition, media selection and no-device capture behavior are
-   in place. The main open services are downloads, asset collections, FairPlay keys
-   and network access logs.
+   in place. The main open services are downloads, asset collections and FairPlay keys.
 5. **AVKit**: the first playback views are in place. Add more controls only when their
    player state or system service can be matched honestly.
 
@@ -632,6 +631,16 @@ What WebKit's `<video>` and `<audio>` ask of AVFoundation:
   macOS tells the time twice.
 - **Outputs.** `AVPlayerItemVideoOutput` tells its delegate of new pictures and of jumps in time, and
   the item has a `timebase` others can read.
+- **Metric events** (`AVMetrics.m`, Swift's `Metrics.swift`) are told by an item to its event streams: ready to play, a change of
+  rate, a seek and its end, and a summary at the end or when the item leaves. A subscription is for exactly the class named
+  (`AVMetricEvent` itself gives nothing), and in Swift a merge asks every publisher for every class in it, as on macOS. Events archive with macOS's keys. The classes for HLS, stalls and
+  downloads are there, but nothing produces them; `AVMetricContentKeyRequestEvent` waits for content keys. macOS tells twice that a
+  film is likely to keep up, Finch once; and macOS now and then tells of the request for a whole film, Finch never.
+- **Access logs** (`AVPlayerItemLogs.m`) are kept for films over HTTP only: an entry when it's ready, and one for each seek and
+  when the item leaves the player, with what was transferred and watched. The error log is nil: macOS has one for HLS only.
+- `AVPlayerItemTimeJumpedNotification` comes when an item is ready and after each seek.
+- A queue's item tells of its end while it's still the current one. When the last has ended the queue keeps its rate and waits
+  with no item, so one that is added plays, and a looper goes round for as long as it's asked to.
 - **Tagged frames.** `AVPlayerVideoOutput` (`AVPlayerVideoOutput.m`) gives a player's pictures by host time as tagged
   buffer groups. A request for video fits any film unless it is for an eye; with a single request the
   group is tagged "video, no eye, channel 1", and with a choice of them with everything known (track, codec,
@@ -713,11 +722,10 @@ description's extensions (macOS keeps an identifier of its own); an export's pro
 Open: tagged buffers, since there is no MV-HEVC encoder or decoder: a composition that gives them fails
 as it does on macOS with a plain output, and `TaggedPixelBufferGroupReceiver` and
 `AVAssetWriterInputTaggedPixelBufferGroupAdaptor` are missing. So are the classes behind the rest of the
-Swift overlay: `AVMetricEvent`, `AVPlayerItemIntegratedTimeline`, `AVPlayerInterstitialEvent`,
-`AVPlayerVideoOutput`, `AVVideoOutputSpecification`, `AVSampleBufferVideoRenderer`, `AVRenderedCaptionImage`,
+Swift overlay: `AVPlayerItemIntegratedTimeline`, `AVPlayerInterstitialEvent`, `AVSampleBufferVideoRenderer`, `AVRenderedCaptionImage`,
 `AVAnnotation`, `AVDepthData`, `AVCaptureDevice.Format` and the capture controls.
 
-`avanimationtool-test` (86 lines) and `avcomposition-overlay-test` compare both.
+`avanimationtool-test` (86 lines) and `avcomposition-overlay-test` compare both; `avplayer-metrics-test` compares events, logs and queues.
 
 ## 2026-12-28: captions written and read
 

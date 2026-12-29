@@ -2323,6 +2323,11 @@ $(OUT)/finch-avplayer-observers-test: avplayer-observers-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-arc-retain-cycles -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework Foundation -framework UniformTypeIdentifiers
 
+all: $(OUT)/finch-avplayer-metrics-test
+$(OUT)/finch-avplayer-metrics-test: avplayer-metrics-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-arc-retain-cycles -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework Foundation -framework UniformTypeIdentifiers
+
 all: $(OUT)/finch-videotoolbox-web-test
 $(OUT)/finch-videotoolbox-web-test: videotoolbox-web-test.m webvideo.h
 	@mkdir -p $(OUT)

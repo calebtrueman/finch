@@ -22,6 +22,7 @@
  */
 #import "AVFPlayerSound.h"
 #import "AVFTimeline.h"
+#import "AVFPlaybackLog.h"
 
 /* (the initialisers chain as Apple's headers allow, not as they mark them) */
 #pragma clang diagnostic ignored "-Wobjc-designated-initializers"
@@ -46,6 +47,8 @@ OSStatus CMTimebaseCreateReadOnlyTimebase(CFAllocatorRef allocator, CMTimebaseRe
 
 @interface AVPlayerItem ()
 - (void)_finchAttachPlayer:(AVPlayer *)player;
+- (void)_finchDetachPlayer:(AVPlayer *)player;
+- (void)_finchTimeJumped;
 - (void)_finchSetTime:(CMTime)time;
 /* The time is sought, and what is to be done when its outputs' delegates have heard of that. */
 - (void)_finchJumpToTime:(CMTime)time then:(dispatch_block_t)then;
@@ -158,6 +161,8 @@ OSStatus CMTimebaseCreateReadOnlyTimebase(CFAllocatorRef allocator, CMTimebaseRe
     double _fpeakBitRate;
     CGSize _fmaxResolution;
     CMTimebaseRef _fclock, _ftimebase; /* the time played, and what others see of it */
+    AVFPlaybackLog *_flog;
+    double _fmade; /* host seconds */
 }
 
 - (void)dealloc
@@ -180,6 +185,8 @@ OSStatus CMTimebaseCreateReadOnlyTimebase(CFAllocatorRef allocator, CMTimebaseRe
 {
     if ((self = [super init])) {
         _fasset = asset;
+        _flog = [[AVFPlaybackLog alloc] initWithItem:self];
+        _fmade = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()));
         _ftime = kCMTimeZero;
         _fforwardEnd = kCMTimeInvalid;
         _freverseEnd = kCMTimeInvalid;
@@ -231,12 +238,15 @@ OSStatus CMTimebaseCreateReadOnlyTimebase(CFAllocatorRef allocator, CMTimebaseRe
     [self willChangeValueForKey:@"status"];
     if (s == AVKeyValueStatusLoaded && _fasset.playable) {
         _fstatus = AVPlayerItemStatusReadyToPlay;
+        [_flog readyAfter:CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) - _fmade];
     } else {
         _fstatus = AVPlayerItemStatusFailed;
         _ferror = e ?: AVFError(AVErrorUnknown, nil);
     }
     [self didChangeValueForKey:@"status"];
     [_fplayer performSelector:@selector(_finchItemLoaded:) withObject:self];
+    if (_fstatus == AVPlayerItemStatusReadyToPlay)
+        [self _finchTimeJumped];
 }
 
 - (AVAsset *)asset { return _fasset; }
@@ -309,6 +319,7 @@ OSStatus CMTimebaseCreateReadOnlyTimebase(CFAllocatorRef allocator, CMTimebaseRe
 - (BOOL)_finchIsRunning { return _fclock && CMTimebaseGetRate(_fclock) != 0; }
 - (void)_finchRunFrom:(CMTime)time atHost:(double)host rate:(double)rate
 {
+    [_flog runsAt:rate from:time];
     if (_fclock)
         CMTimebaseSetRateAndAnchorTime(_fclock, rate, time, CMTimeMakeWithSeconds(host, 1000000000));
 }
@@ -344,6 +355,19 @@ OSStatus CMTimebaseCreateReadOnlyTimebase(CFAllocatorRef allocator, CMTimebaseRe
     dispatch_group_notify(told, dispatch_get_main_queue(), then);
 }
 - (void)_finchAttachPlayer:(AVPlayer *)player { _fplayer = player; }
+- (void)_finchTimeJumped /* (told when it can be played, too) */
+{
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:AVPlayerItemTimeJumpedNotification object:self];
+    });
+}
+- (void)_finchDetachPlayer:(AVPlayer *)player
+{
+    if (_fplayer != player) /* (another has it now) */
+        return;
+    _fplayer = nil;
+    [_flog left];
+}
 
 - (CMTime)forwardPlaybackEndTime { return _fforwardEnd; }
 - (void)setForwardPlaybackEndTime:(CMTime)t { _fforwardEnd = t; }
@@ -382,8 +406,10 @@ OSStatus CMTimebaseCreateReadOnlyTimebase(CFAllocatorRef allocator, CMTimebaseRe
 - (void)setSeekingWaitsForVideoCompositionRendering:(BOOL)flag {}
 - (AVAudioTimePitchAlgorithm)audioTimePitchAlgorithm { return AVAudioTimePitchAlgorithmTimeDomain; }
 - (void)setAudioTimePitchAlgorithm:(AVAudioTimePitchAlgorithm)a {}
-- (AVPlayerItemAccessLog *)accessLog { return nil; }
-- (AVPlayerItemErrorLog *)errorLog { return nil; }
+- (AVPlayerItemAccessLog *)accessLog { return [_flog accessLogAt:self.currentTime]; }
+- (AVPlayerItemErrorLog *)errorLog { return nil; } /* (HTTP Live Streaming's) */
+- (AVFPlaybackLog *)_finchLog { return _flog; }
+- (void)_finchAddStream:(AVMetricEventStream *)stream { [_flog addStream:stream]; }
 - (NSArray<AVMetadataItem *> *)externalMetadata { return @[]; }
 - (void)setExternalMetadata:(NSArray<AVMetadataItem *> *)m {}
 - (NSArray<AVTimedMetadataGroup *> *)navigationMarkerGroups { return @[]; }
@@ -887,6 +913,8 @@ host_seconds(void)
 
 - (void)_finchSetItem:(AVPlayerItem *)item
 {
+    if (_fitem != item)
+        [_fitem _finchDetachPlayer:self];
     [self willChangeValueForKey:@"currentItem"];
     _fitem = item;
     [self didChangeValueForKey:@"currentItem"];
@@ -932,7 +960,7 @@ host_seconds(void)
 - (AVPlayerTimeControlStatus)timeControlStatus { return _fcontrol; }
 - (AVPlayerWaitingReason)reasonForWaitingToPlay
 {
-    return _fcontrol == AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate ? AVPlayerWaitingToMinimizeStallsReason : nil;
+    return _fcontrol != AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate ? nil : _fitem ? AVPlayerWaitingToMinimizeStallsReason : AVPlayerWaitingWithNoItemToPlayReason;
 }
 - (AVPlayerActionAtItemEnd)actionAtItemEnd { return _faction; }
 - (void)setActionAtItemEnd:(AVPlayerActionAtItemEnd)a { _faction = a; }
@@ -1135,6 +1163,7 @@ host_seconds(void)
         _fanchorHost += 0.05; /* (a device takes a moment to start) */
     _fstartHost = 0;
     [_fitem _finchRunFrom:_fanchorTime atHost:_fanchorHost rate:_frate];
+    [_fitem._finchLog rate:_frate at:_fanchorTime];
     if (tells)
         [self _finchTellTime:_fanchorTime];
     [self _finchPlay:sound atHost:_fanchorHost];
@@ -1276,6 +1305,9 @@ next_time(AVFTimeObserver *o, BOOL forward)
 - (void)_finchItemEnded:(AVPlayerItem *)item
 {
     BOOL pauses = _faction == AVPlayerActionAtItemEndPause;
+    if (pauses)
+        [item._finchLog rate:0 at:[item _finchStoredTime]];
+    [item._finchLog endedAt:[item _finchStoredTime]];
     if (pauses && _frate != 0) {
         [self willChangeValueForKey:@"rate"];
         _frate = 0;
@@ -1296,6 +1328,7 @@ next_time(AVFTimeObserver *o, BOOL forward)
     _frate = rate;
     [self didChangeValueForKey:@"rate"];
     if (rate == 0) {
+        [_fitem._finchLog rate:0 at:[_fitem _finchStoredTime]];
         [self _finchSetControl:AVPlayerTimeControlStatusPaused];
         if (playing)
             [self _finchTellTime:[_fitem _finchStoredTime]];
@@ -1367,6 +1400,7 @@ next_time(AVFTimeObserver *o, BOOL forward)
         t = kCMTimeZero;
     BOOL jumps = _fitem && CMTimeCompare(t, [_fitem _finchStoredTime]) != 0;
     dispatch_block_t then = handler ? ^{ handler(YES); } : nil;
+    [_fitem._finchLog seeksFrom:[_fitem _finchStoredTime]];
     if (_fitem)
         [_fitem _finchJumpToTime:t then:nil];
     if (jumps && !playing) /* (after the outputs' delegates, so that these forget no picture of the new time) */
@@ -1375,6 +1409,8 @@ next_time(AVFTimeObserver *o, BOOL forward)
         [_fitem _finchJumpToTime:t then:then];
     else if (then)
         dispatch_async(dispatch_get_main_queue(), then);
+    [_fitem._finchLog soughtTo:t];
+    [_fitem _finchTimeJumped];
     if (playing) {
         [self _finchStartClock];
         if (jumps && !_ftimer) /* (it was sought to the end) */
@@ -1486,14 +1522,14 @@ next_time(AVFTimeObserver *o, BOOL forward)
 
 - (void)_finchItemEnded:(AVPlayerItem *)item
 {
-    if (_faction == AVPlayerActionAtItemEndAdvance) {
+    if (_faction == AVPlayerActionAtItemEndAdvance) { /* (told while it's still the current item; the rate stays, for an item that may come) */
+        [item._finchLog endedAt:[item _finchStoredTime]];
+        [[NSNotificationCenter defaultCenter] postNotificationName:AVPlayerItemDidPlayToEndTimeNotification object:item];
+        if (_fitem != item) /* (who was told went elsewhere) */
+            return;
         [self advanceToNextItem];
-        if (!_fitem) {
-            [self willChangeValueForKey:@"rate"];
-            _frate = 0;
-            [self didChangeValueForKey:@"rate"];
-            [self _finchSetControl:AVPlayerTimeControlStatusPaused];
-        }
+        if (!_fitem && _frate != 0)
+            [self _finchSetControl:AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate];
         return;
     }
     [super _finchItemEnded:item];

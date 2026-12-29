@@ -25,6 +25,57 @@ func pixel(_ p: CVPixelBuffer?) -> String {
     let at = CVPixelBufferGetBaseAddress(p)!
     return "\(CVPixelBufferGetWidth(p))x\(CVPixelBufferGetHeight(p)) \(CVPixelBufferGetPixelFormatType(p)) \((0..<4).map { at.load(fromByteOffset: $0, as: UInt8.self) / 16 })"
 }
+/// Events of one item for a class, for all of them (they've their own order), and of two items together.
+@MainActor func metrics(_ url: URL) async throws {
+    let item = AVPlayerItem(url: url), other = AVPlayerItem(url: url)
+    func name(_ e: AVMetricEvent) -> String { "\(type(of: e))" }
+    let ready = Task {
+        for try await e in item.metrics(forType: AVMetricPlayerItemLikelyToKeepUpEvent.self) { return "\(name(e)) \(e.loadedTimeRanges.count) \(t(e.mediaTime))" }
+        return "none"
+    }
+    let seeks = Task {
+        var all: [String] = []
+        for try await e in item.metrics(forType: AVMetricPlayerItemSeekDidCompleteEvent.self) {
+            all.append("\(e.didSeekInBuffer) \(CMTimeGetSeconds(e.mediaTime))")
+            if all.count == 2 { break }
+        }
+        return all
+    }
+    let merged = Task {
+        var all: [String] = []
+        let both = item.metrics(forType: AVMetricPlayerItemSeekEvent.self).chronologicalMerge(with: other.metrics(forType: AVMetricPlayerItemSeekDidCompleteEvent.self), item.metrics(forType: AVMetricPlayerItemSeekDidCompleteEvent.self))
+        for try await (e, publisher) in both {
+            all.append("\(name(e)) \(publisher === item ? "first" : publisher === other ? "second" : "?")")
+            if all.count == 6 { break }
+        }
+        return all
+    }
+    let every = Task {
+        for try await e in item.allMetrics() where e is AVMetricPlayerItemSeekEvent { return name(e) }
+        return "none"
+    }
+    let stopped = Task {
+        do {
+            for try await e in item.metrics(forType: AVMetricPlayerItemStallEvent.self) { return name(e) }
+            return "ended"
+        } catch { return "\(type(of: error))" }
+    }
+    try await Task.sleep(for: .milliseconds(200)) /* (they listen before there's anything to hear) */
+    let player = AVPlayer(playerItem: item), second = AVPlayer(playerItem: other)
+    player.isMuted = true
+    second.isMuted = true
+    for _ in 0..<500 where item.status == .unknown || other.status == .unknown { try await Task.sleep(for: .milliseconds(20)) }
+    try await Task.sleep(for: .milliseconds(200))
+    for (p, at) in [(player, 0.5), (second, 0.5), (player, 0.25), (second, 0.25)] {
+        _ = await p.seek(to: T(at), toleranceBefore: .zero, toleranceAfter: .zero)
+        try await Task.sleep(for: .milliseconds(100))
+    }
+    print("metrics", try await seeks.value, try await merged.value, try await every.value)
+    stopped.cancel()
+    print("cancelled", await stopped.value)
+    ready.cancel()
+    print("ready", (try? await ready.value) ?? "error")
+}
 @MainActor func tagged_frames(of output: AVPlayerVideoOutput, _ url: URL) async throws {
     let item = AVPlayerItem(url: url), player = AVPlayer(playerItem: item)
     player.isMuted = true
@@ -362,6 +413,7 @@ typealias Layer = AVVideoCompositionLayerInstruction
         let now = CMClock.hostTimeClock.time
         print("tagged", tagged.sample(forHostTime: now) == nil, tagged.taggedBuffers(forHostTime: now) == nil)
         try await tagged_frames(of: tagged, asset.url)
+        try await metrics(asset.url)
 
         let composition = AVMutableComposition()
         try await composition.insertTimeRange(R(0, 0.5), of: asset, at: .zero)

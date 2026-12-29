@@ -704,6 +704,7 @@ build/userland/finch-avcaption-adaptor-test /usr/local/bin/finch-avcaption-adapt
 build/userland/finch-avtimed-text-test /usr/local/bin/finch-avtimed-text-test
 build/userland/finch-avfragment-test /usr/local/bin/finch-avfragment-test
 build/userland/finch-avplayer-observers-test /usr/local/bin/finch-avplayer-observers-test
+build/userland/finch-avplayer-metrics-test /usr/local/bin/finch-avplayer-metrics-test
 build/userland/finch-videotoolbox-web-test /usr/local/bin/finch-videotoolbox-web-test
 build/userland/finch-avrender-sync-test /usr/local/bin/finch-avrender-sync-test
 build/userland/finch-avasset-compat-test /usr/local/bin/finch-avasset-compat-test
