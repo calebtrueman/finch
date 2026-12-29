@@ -1865,6 +1865,15 @@ all: $(OUT)/finch-metal-missing-test
 $(OUT)/finch-metal-missing-test: metal-start-test.m metal-device.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -DMISSING -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Metal -framework Foundation
+all: $(OUT)/finch-metal-texels-test
+$(OUT)/finch-metal-texels-test: metal-texels-test.m metal-device.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Metal -framework Foundation
+# (how long ordinary frames take: no test)
+all: $(OUT)/finch-metal-bench
+$(OUT)/finch-metal-bench: metal-bench.m metal-device.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Metal -framework MetalPerformanceShaders -framework Foundation
 all: $(OUT)/finch-metal-common3-test
 $(OUT)/finch-metal-common3-test: metal-common3-test.m metal-device.h
 	@mkdir -p $(OUT)

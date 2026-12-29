@@ -2,6 +2,7 @@
 // Textures in shaders: sampling with filters, levels and comparisons, gathering, reading and
 // writing texels, atomics, and what size they are.
 #include "program.h"
+#include "texels.h"
 #include <algorithm>
 #include <arm_neon.h>
 #include <cmath>
@@ -291,60 +292,310 @@ as(const SoftTexture &t, const SoftTexel &x, int c)
     else return isReal(t) ? (T)x.f[c] : (T)x.u[c];
 }
 
-// What most sampling is, faster: every thread the same two-dimensional texture of one level and four bytes a texel, and
-// the same sampler, with one filter and no border. The numbers are those of the general way. False: it's something else.
-template <class T> bool
-samplePlain(Wave &w, const TextureOp &op, const uint32_t *list, T *d)
+// --- a wave at once ---
+//
+// Nearly always all threads use the same texture and sampler, in one of the ways below. The numbers are those of the general way, which does
+// everything else, a thread at a time.
+
+// The one handle all running threads have; 0 when they haven't.
+inline uint64_t
+sameHandle(const uint64_t *h, uint32_t mask)
+{
+    if (!mask) return 0;
+    uint64_t one = h[__builtin_ctz(mask)], others = 0;
+    if (mask == AllLanes) for (uint32_t l = 0; l < Lanes; l++) others |= h[l] ^ one;
+    else for (uint32_t left = mask; left; left &= left - 1) others |= h[__builtin_ctz(left)] ^ one;
+    return others ? 0 : one;
+}
+inline bool
+sameNumber(const uint32_t *v, uint32_t mask, uint32_t &one)
+{
+    one = v[__builtin_ctz(mask)];
+    uint32_t others = 0;
+    for (uint32_t left = mask; left; left &= left - 1) others |= v[__builtin_ctz(left)] ^ one;
+    return !others;
+}
+
+// Texels into a register, for the running threads; those that are `there`, the others 0.
+template <class T> void
+deliver(Wave &w, const TextureOp &op, const SoftTexture &t, const float v[4][Lanes], const uint32x4_t there[8], T *d)
+{
+    for (uint32_t k = 0; k < op.components; k++) {
+        const uint8_t s = t.swizzled ? t.swizzle[k] : (uint8_t)(k + 2);
+        const float *from = s >= 2 ? v[s - 2] : nullptr;
+        const float32x4_t constant = vdupq_n_f32(s == 1);
+        for (uint32_t i = 0; i < Lanes / 4; i++) {
+            float32x4_t x = from ? vld1q_f32(from + 4 * i) : constant;
+            if (there) x = vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(x), there[i]));
+            T *to = d + k * Lanes + 4 * i;
+            if constexpr (sizeof(T) == 2) {
+                float16x4_t h = vcvt_f16_f32(x);
+                if (w.mask != AllLanes) h = vbsl_f16(vmovn_u32(soft_lanes(w.mask, i)), h, vld1_f16((const __fp16 *)to));
+                vst1_f16((__fp16 *)to, h);
+            } else {
+                if (w.mask != AllLanes) x = vbslq_f32(soft_lanes(w.mask, i), x, vld1q_f32((const float *)to));
+                vst1q_f32((float *)to, x);
+            }
+        }
+    }
+}
+
+// Where the texels are that a wave reads or writes: bytes from the texture's start, 0 for those that aren't there.
+struct Spots {
+    const SoftTexture *t;
+    uint64_t at[Lanes];
+    uint32x4_t there[8];
+    uint32_t mask;                   // which are there
+    bool row;                        // all are, side by side
+};
+bool
+spots(const Wave &w, const TextureOp &op, const uint32_t *list, uint32_t mask, Spots &p)
 {
     constexpr uint32_t None = TextureOp::None;
-    if (op.kind != TextureOp::Sample || op.dimensions != 2 || op.cube || op.slice != None || !w.mask) return false;
-    const uint64_t *textures = (const uint64_t *)(w.regs + list[op.texture]), *samplers = (const uint64_t *)(w.regs + list[op.sampler]);
-    uint32_t one = (uint32_t)__builtin_ctz(w.mask);
-    uint64_t others = 0;
-    for (uint32_t l = 0; l < Lanes; l++) others |= w.mask >> l & 1 ? (textures[l] ^ textures[one]) | (samplers[l] ^ samplers[one]) : 0;
-    if (others) return false;
-    const SoftTexture *t = (const SoftTexture *)soft_handle_get(textures[one], SOFT_HANDLE_TEXTURE);
-    const SoftSampler *s = (const SoftSampler *)soft_handle_get(samplers[one], SOFT_HANDLE_SAMPLER);
-    if (!t || !s || !t->base || t->levels != 1 || t->swizzled || t->type != Type2D || (t->format->format != 70 && t->format->format != 80) || s->min != s->mag ||
-        s->anisotropy > 1 || s->reduction || s->s >= ClampToZero || s->t >= ClampToZero)
-        return false;
-    const SoftLevel &level = t->level[0];
-    const uint8_t *base = soft_texel(t, 0, 0, 0, 0, 0, 0);
-    const uint64_t row = level.row_bytes;
-    const int width = (int)level.width, height = (int)level.height;
-    static const int32_t still[2 * Lanes] = {};
-    const int32_t *offset = op.offset != None ? (const int32_t *)(w.regs + list[op.offset]) : still;
-    const float *u = (const float *)(w.regs + list[op.coord]), *v = u + Lanes, across = s->normalized ? (float)width : 1, down = s->normalized ? (float)height : 1;
-    static const uint8_t orders[2][16] = {{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, {2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15}};
-    const uint8x16_t order = vld1q_u8(orders[t->format->format == 80]);
-    const float32x4_t top = vdupq_n_f32(255);
-    for (uint32_t left = w.mask; left; left &= left - 1) {
-        uint32_t l = (uint32_t)__builtin_ctz(left);
-        float x = u[l] * across, y = v[l] * down;
-        float32x4_t out;
-        if (!s->min) {
-            uint32_t bits;
-            memcpy(&bits, base + (uint64_t)address(nearest(y, s->t) + offset[Lanes + l], height, s->t) * row + (uint64_t)address(nearest(x, s->s) + offset[l], width, s->s) * 4, 4);
-            uint8x16_t raw = vqtbl1q_u8(vreinterpretq_u8_u32(vdupq_n_u32(bits)), order);
-            out = vdivq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(vmovl_u8(vget_low_u8(raw))))), top);
-        } else {
-            Position px = between(x, s->s), py = between(y, s->t);
-            px.at += offset[l], py.at += offset[Lanes + l];
-            const uint8_t *upper = base + (uint64_t)address(py.at, height, s->t) * row, *lower = base + (uint64_t)address(py.at + 1, height, s->t) * row;
-            uint64_t x0 = (uint64_t)address(px.at, width, s->s) * 4, x1 = (uint64_t)address(px.at + 1, width, s->s) * 4;
-            uint32_t bits[4];
-            memcpy(&bits[0], upper + x0, 4), memcpy(&bits[1], upper + x1, 4), memcpy(&bits[2], lower + x0, 4), memcpy(&bits[3], lower + x1, 4);
-            uint8x16_t raw = vqtbl1q_u8(vreinterpretq_u8_u32(vld1q_u32(bits)), order);
-            uint16x8_t a = vmovl_u8(vget_low_u8(raw)), b = vmovl_high_u8(raw);
-            out = vmulq_n_f32(vdivq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(a))), top), (1 - px.part) * (1 - py.part));
-            out = vfmaq_n_f32(out, vdivq_f32(vcvtq_f32_u32(vmovl_high_u16(a)), top), px.part * (1 - py.part));
-            out = vfmaq_n_f32(out, vdivq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(b))), top), (1 - px.part) * py.part);
-            out = vfmaq_n_f32(out, vdivq_f32(vcvtq_f32_u32(vmovl_high_u16(b)), top), px.part * py.part);
-        }
-        T to[4];
-        if constexpr (sizeof(T) == 2) vst1_f16((__fp16 *)to, vcvt_f16_f32(out)); else vst1q_f32((float *)to, out);
-        for (uint32_t k = 0; k < op.components; k++) d[k * Lanes + l] = to[k];
+    if (op.dimensions != 2 || op.cube) return false;
+    uint64_t handle = sameHandle((const uint64_t *)(w.regs + list[op.texture]), mask);
+    const SoftTexture *t = p.t = handle ? (const SoftTexture *)soft_handle_get(handle, SOFT_HANDLE_TEXTURE) : nullptr;
+    if (!t || !t->base || t->samples != 1 || t->format->decode || !isReal(*t)) return false;
+    uint32_t level = 0, slice = 0;
+    if (op.level != None && !sameNumber((const uint32_t *)(w.regs + list[op.level]), mask, level)) return false;
+    if (op.slice != None && !sameNumber((const uint32_t *)(w.regs + list[op.slice]), mask, slice)) return false;
+    if (level >= t->levels || slice >= t->slices) return false;
+    if (op.sample != None) return false;
+    const SoftLevel &v = t->level[level];
+    const uint32_t *x = (const uint32_t *)(w.regs + list[op.coord]), *y = x + Lanes;
+    const uint64_t start = slice * t->slice_bytes + v.offset;
+    if (v.row_bytes >> 32) return false;
+    const uint32x4_t width = vdupq_n_u32(v.width), height = vdupq_n_u32(v.height), x0 = vdupq_n_u32(x[0]), y0 = vdupq_n_u32(y[0]);
+    uint32x4_t aside = vdupq_n_u32(0);
+    static const uint32_t counted[Lanes] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31};
+    static const uint32_t bits[4] = {1, 2, 4, 8};
+    p.mask = 0;
+    for (uint32_t i = 0; i < Lanes / 4; i++) {
+        uint32x4_t a = vld1q_u32(x + 4 * i), b = vld1q_u32(y + 4 * i);
+        uint32x4_t in = vandq_u32(vandq_u32(vcltq_u32(a, width), vcltq_u32(b, height)), soft_lanes(mask, i));
+        p.there[i] = in;
+        p.mask |= vaddvq_u32(vandq_u32(in, vld1q_u32(bits))) << (4 * i);
+        aside = vorrq_u32(aside, vorrq_u32(veorq_u32(a, vaddq_u32(x0, vld1q_u32(counted + 4 * i))), veorq_u32(b, y0)));
+        a = vandq_u32(a, in), b = vandq_u32(b, in);
+        const uint64x2_t s = vdupq_n_u64(start);
+        uint64x2_t low = vandq_u64(s, vreinterpretq_u64_s64(vmovl_s32(vget_low_s32(vreinterpretq_s32_u32(in))))),
+                   high = vandq_u64(s, vreinterpretq_u64_s64(vmovl_high_s32(vreinterpretq_s32_u32(in))));
+        low = vmlal_n_u32(vmlal_n_u32(low, vget_low_u32(a), t->format->bytes), vget_low_u32(b), (uint32_t)v.row_bytes);
+        high = vmlal_high_n_u32(vmlal_high_n_u32(high, a, t->format->bytes), b, (uint32_t)v.row_bytes);
+        vst1q_u64(p.at + 4 * i, low), vst1q_u64(p.at + 4 * i + 2, high);
     }
+    p.row = p.mask == AllLanes && !vmaxvq_u32(aside);
+    return true;
+}
+
+// Where a wave's coordinates lead, to a texel and 256ths of the way to the next.
+struct Places { int32x4_t at[8]; float32x4_t part[8]; };
+inline void
+places(const float32x4_t *x, const uint32x4_t *linear, uint8_t mode, Places &p)
+{
+    const bool repeats = mode == Repeat || mode == MirrorRepeat;
+    const int32x4_t far = vdupq_n_s32(1 << 24);
+    for (uint32_t i = 0; i < Lanes / 4; i++) {
+        uint32x4_t known = vcaltq_f32(x[i], vdupq_n_f32(1e9f));
+        int32x4_t fine = vcvtmq_s32_f32(vfmaq_n_f32(vdupq_n_f32(.5f), vsubq_f32(x[i], vdupq_n_f32(.5f)), 256)), whole = vcvtmq_s32_f32(x[i]);
+        int32x4_t at = vbslq_s32(linear[i], vshrq_n_s32(fine, 8), whole);
+        uint32x4_t part = vandq_u32(vandq_u32(vreinterpretq_u32_s32(fine), vdupq_n_u32(255)), vandq_u32(linear[i], known));
+        // (nowhere is after the end; what repeats is at the start, where a filter begins half a texel before)
+        int32x4_t lost = repeats ? vreinterpretq_s32_u32(linear[i]) : vbslq_s32(vcltzq_f32(x[i]), vnegq_s32(far), far);
+        p.at[i] = vbslq_s32(known, at, lost);
+        p.part[i] = vmulq_n_f32(vcvtq_f32_u32(part), 1 / 256.f);
+        if (repeats) p.part[i] = vbslq_f32(vbicq_u32(linear[i], known), vdupq_n_f32(.5f), p.part[i]);
+    }
+}
+// A place that may lie outside, brought inside; sizes may differ by thread.
+inline int32x4_t
+inside(int32x4_t x, int32x4_t size, uint8_t mode)
+{
+    const int32x4_t zero = vdupq_n_s32(0), last = vsubq_s32(size, vdupq_n_s32(1));
+    if (mode == ClampToEdge) return vminq_s32(vmaxq_s32(x, zero), last);
+    if (mode == MirrorClampToEdge) return vminq_s32(vbslq_s32(vcltzq_s32(x), vmvnq_s32(x), x), last);
+    if (mode == Repeat && !vmaxvq_u32(vtstq_s32(size, last))) return vandq_s32(x, last);
+    int32_t a[4], b[4];
+    vst1q_s32(a, x), vst1q_s32(b, size);
+    for (int k = 0; k < 4; k++) a[k] = address(a[k], b[k], mode);
+    return vld1q_s32(a);
+}
+
+// The level each thread's quad needs, as the general way finds it. False: with an anisotropic filter, or something else it's for.
+bool
+levels(const Wave &w, const TextureOp &op, const uint32_t *list, const SoftTexture &t, const SoftSampler &s, float lod[Lanes])
+{
+    constexpr uint32_t None = TextureOp::None;
+    auto real = [&](uint32_t k) { return (const float *)(w.regs + list[k]); };
+    const float *c = real(op.coord), *given = op.level != None ? real(op.level) : nullptr, *least = op.minLod != None ? real(op.minLod) : nullptr;
+    const uint8_t *isGiven = op.explicitLevel != None ? w.regs + list[op.explicitLevel] : nullptr;
+    const bool asks = s.mip || s.min != s.mag;
+    for (uint32_t q = 0; q < Lanes; q += 4) {
+        if (!(w.mask >> q & 15)) { for (uint32_t l = q; l < q + 4; l++) lod[l] = 0; continue; }
+        float own = 0;
+        if (asks && w.quads && !op.gradient) {
+            float dx[3] = {c[q + 1] - c[q], c[Lanes + q + 1] - c[Lanes + q], 0}, dy[3] = {c[q + 2] - c[q], c[Lanes + q + 2] - c[Lanes + q], 0};
+            own = detail(t, s, dx, dy, 2, true).lod;
+        }
+        for (uint32_t l = q; l < q + 4; l++) {
+            float v = 0;
+            if (isGiven && isGiven[l]) v = floorf(given[l] * 64) / 64;
+            else if (asks) {
+                if (op.gradient) {
+                    float dx[3] = {real(op.dx)[l], real(op.dx)[Lanes + l], 0}, dy[3] = {real(op.dy)[l], real(op.dy)[Lanes + l], 0};
+                    v = detail(t, s, dx, dy, 2, false).lod;
+                } else
+                    v = own;
+                if (given) v += given[l];
+                v += s.lod_bias;
+            }
+            v = fminf(fmaxf(v, s.lod_min), s.lod_max);
+            lod[l] = least ? fmaxf(v, least[l]) : v;
+        }
+    }
+    return true;
+}
+
+// Filters one level, which may differ by thread, into sums of the four channels.
+void
+filterWave(const Wave &w, const SoftTexture &t, const SoftSampler &s, uint64_t slice, const uint32_t *level, bool oneLevel, const uint32x4_t *linear, const float *u,
+           const int32_t *offset, float out[4][Lanes])
+{
+    const uint32_t some = (uint32_t)__builtin_ctz(w.mask), bytes = t.format->bytes;
+    int32x4_t width[8], height[8], row[8];
+    uint64x2_t start[16];
+    if (oneLevel) {
+        const SoftLevel &v = t.level[level[some]];
+        for (int i = 0; i < 8; i++) width[i] = vdupq_n_s32((int)v.width), height[i] = vdupq_n_s32((int)v.height), row[i] = vdupq_n_s32((int)v.row_bytes);
+        for (int i = 0; i < 16; i++) start[i] = vdupq_n_u64(slice + v.offset);
+    } else {
+        int32_t a[3][Lanes];
+        uint64_t b[Lanes];
+        for (uint32_t l = 0; l < Lanes; l++) {
+            const SoftLevel &v = t.level[w.mask >> l & 1 ? level[l] : 0];
+            a[0][l] = (int)v.width, a[1][l] = (int)v.height, a[2][l] = (int)v.row_bytes, b[l] = slice + v.offset;
+        }
+        for (int i = 0; i < 8; i++) width[i] = vld1q_s32(a[0] + 4 * i), height[i] = vld1q_s32(a[1] + 4 * i), row[i] = vld1q_s32(a[2] + 4 * i);
+        for (int i = 0; i < 16; i++) start[i] = vld1q_u64(b + 2 * i);
+    }
+    float32x4_t x[8], y[8];
+    for (int i = 0; i < 8; i++) {
+        x[i] = vld1q_f32(u + 4 * i), y[i] = vld1q_f32(u + Lanes + 4 * i);
+        if (s.normalized) x[i] = vmulq_f32(x[i], vcvtq_f32_s32(width[i])), y[i] = vmulq_f32(y[i], vcvtq_f32_s32(height[i]));
+    }
+    Places px, py;
+    places(x, linear, s.s, px), places(y, linear, s.t, py);
+    uint32x4_t anyX = vdupq_n_u32(0), anyY = vdupq_n_u32(0);
+    for (uint32_t i = 0; i < 8; i++) {
+        if (offset) px.at[i] = vaddq_s32(px.at[i], vld1q_s32(offset + 4 * i)), py.at[i] = vaddq_s32(py.at[i], vld1q_s32(offset + Lanes + 4 * i));
+        uint32x4_t on = soft_lanes(w.mask, i);
+        anyX = vorrq_u32(anyX, vandq_u32(on, vcgtzq_f32(px.part[i]))), anyY = vorrq_u32(anyY, vandq_u32(on, vcgtzq_f32(py.part[i])));
+    }
+    const bool across = vmaxvq_u32(anyX), down = vmaxvq_u32(anyY);
+    uint64x2_t columns[2][16], rows[2][16];
+    for (int k = 0; k < 2; k++) {
+        if (!k || across)
+            for (uint32_t i = 0; i < 8; i++) {
+                uint32x4_t e = vandq_u32(vreinterpretq_u32_s32(inside(k ? vaddq_s32(px.at[i], vdupq_n_s32(1)) : px.at[i], width[i], s.s)), soft_lanes(w.mask, i));
+                columns[k][2 * i] = vmull_n_u32(vget_low_u32(e), bytes), columns[k][2 * i + 1] = vmull_high_n_u32(e, bytes);
+            }
+        if (!k || down)
+            for (uint32_t i = 0; i < 8; i++) {
+                uint32x4_t e = vandq_u32(vreinterpretq_u32_s32(inside(k ? vaddq_s32(py.at[i], vdupq_n_s32(1)) : py.at[i], height[i], s.t)), soft_lanes(w.mask, i));
+                uint32x4_t r = vreinterpretq_u32_s32(row[i]);
+                rows[k][2 * i] = vmlal_u32(start[2 * i], vget_low_u32(e), vget_low_u32(r)), rows[k][2 * i + 1] = vmlal_high_u32(start[2 * i + 1], e, r);
+            }
+    }
+    const float32x4_t one = vdupq_n_f32(1);
+    bool first = true;
+    for (int k = 0; k < 4; k++) {
+        if ((k & 1 && !across) || (k & 2 && !down)) continue;
+        uint64_t at[Lanes];
+        uint64x2_t apart = vdupq_n_u64(0);
+        for (int i = 0; i < 16; i++) vst1q_u64(at + 2 * i, vaddq_u64(columns[k & 1][i], rows[k >> 1][i]));
+        const uint8_t *from = t.base + at[0];
+        if (w.mask == AllLanes) {
+            // (side by side, as kernels go along a row)
+            uint64x2_t next = vcombine_u64(vcreate_u64(at[0]), vcreate_u64(at[0] + bytes)), step = vdupq_n_u64(2 * bytes);
+            for (int i = 0; i < 16; i++, next = vaddq_u64(next, step)) apart = vorrq_u64(apart, veorq_u64(vld1q_u64(at + 2 * i), next));
+        }
+        alignas(16) float v[4][Lanes];
+        if (w.mask == AllLanes && !(vgetq_lane_u64(apart, 0) | vgetq_lane_u64(apart, 1))) soft_texels_from(t.format, from, v);
+        else soft_texels_gather(t.format, t.base, at, v);
+        if (!across && !down) { memcpy(out, v, sizeof v); return; }
+        for (uint32_t i = 0; i < 8; i++) {
+            float32x4_t a = k & 1 ? px.part[i] : vsubq_f32(one, px.part[i]), b = k & 2 ? py.part[i] : vsubq_f32(one, py.part[i]), weight = vmulq_f32(a, b);
+            uint32x4_t counts = vcgtzq_f32(weight);          // (nothing times infinity is nothing here)
+            for (int c = 0; c < 4; c++) {
+                float32x4_t sum = first ? vdupq_n_f32(0) : vld1q_f32(out[c] + 4 * i);
+                vst1q_f32(out[c] + 4 * i, vbslq_f32(counts, vfmaq_f32(sum, weight, vld1q_f32(v[c] + 4 * i)), sum));
+            }
+        }
+        first = false;
+    }
+}
+
+template <class T> bool
+sampleWave(Wave &w, const TextureOp &op, const uint32_t *list, T *d)
+{
+    constexpr uint32_t None = TextureOp::None;
+    if (op.kind != TextureOp::Sample || op.dimensions != 2 || op.cube || !w.mask) return false;
+    uint64_t texture = sameHandle((const uint64_t *)(w.regs + list[op.texture]), w.mask), sampler = sameHandle((const uint64_t *)(w.regs + list[op.sampler]), w.mask);
+    if (!texture || !sampler) return false;
+    const SoftTexture *t = (const SoftTexture *)soft_handle_get(texture, SOFT_HANDLE_TEXTURE);
+    const SoftSampler *s = (const SoftSampler *)soft_handle_get(sampler, SOFT_HANDLE_SAMPLER);
+    if (!t || !s || !t->base || (t->type != Type2D && t->type != Type2DArray) || t->format->decode || !isReal(*t) || s->anisotropy > 1 || s->reduction ||
+        s->s >= ClampToZero || s->t >= ClampToZero || t->level[0].row_bytes >> 31 || (std::is_same_v<T, half> && isLong(t->format->format)))
+        return false;
+    uint32_t slice = 0;
+    if (op.slice != None) {
+        if (!sameNumber((const uint32_t *)(w.regs + list[op.slice]), w.mask, slice)) return false;
+        slice = (uint32_t)std::clamp((int)slice, 0, (int)t->slices - 1);
+    }
+    const uint64_t begin = slice * t->slice_bytes;
+    const float *u = (const float *)(w.regs + list[op.coord]);
+    const int32_t *offset = op.offset != None ? (const int32_t *)(w.regs + list[op.offset]) : nullptr;
+
+    uint32x4_t linear[8];
+    uint32_t level[Lanes] = {}, next[Lanes];
+    float part[Lanes];
+    bool oneLevel = true, blends = false;
+    if ((!s->mip || t->levels == 1) && s->min == s->mag)
+        for (int i = 0; i < 8; i++) linear[i] = vdupq_n_u32(s->min ? ~0u : 0);
+    else {
+        float lod[Lanes];
+        if (!levels(w, op, list, *t, *s, lod)) return false;
+        const uint32_t last = t->levels - 1, some = (uint32_t)__builtin_ctz(w.mask);
+        uint32_t filters[Lanes];
+        for (uint32_t l = 0; l < Lanes; l++) {
+            filters[l] = (lod[l] > 0 ? s->min : s->mag) ? ~0u : 0;
+            float e = fminf(fmaxf(lod[l], 0), (float)last);
+            next[l] = level[l] = 0, part[l] = 0;
+            if (s->mip == 1) level[l] = next[l] = std::min((uint32_t)ceilf(e - .5f), last);
+            else if (s->mip == 2) {
+                e = floorf(e * 256 + .5f) / 256;
+                level[l] = (uint32_t)e, next[l] = std::min(level[l] + 1, last), part[l] = e - floorf(e);
+            }
+            if (w.mask >> l & 1) blends |= part[l] > 0;
+        }
+        for (uint32_t left = w.mask; left; left &= left - 1) oneLevel &= level[__builtin_ctz(left)] == level[some];
+        for (int i = 0; i < 8; i++) linear[i] = vld1q_u32(filters + 4 * i);
+    }
+    alignas(16) float v[4][Lanes];
+    filterWave(w, *t, *s, begin, level, oneLevel, linear, u, offset, v);
+    if (blends) {
+        alignas(16) float more[4][Lanes];
+        filterWave(w, *t, *s, begin, next, oneLevel, linear, u, offset, more);
+        for (int c = 0; c < 4; c++)
+            for (uint32_t i = 0; i < Lanes; i += 4) {
+                float32x4_t a = vld1q_f32(v[c] + i), b = vld1q_f32(more[c] + i), p = vld1q_f32(part + i);
+                vst1q_f32(v[c] + i, vbslq_f32(vcgtzq_f32(p), vfmaq_f32(a, vsubq_f32(b, a), p), a));
+            }
+    }
+    if (keepsHalves(t->format->format))
+        for (int c = 0; c < 4; c++)
+            for (uint32_t i = 0; i < Lanes; i += 4) vst1q_f32(v[c] + i, vcvt_f32_f16(vcvt_f16_f32(vld1q_f32(v[c] + i))));
+    deliver(w, op, *t, v, nullptr, d);
     return true;
 }
 
@@ -354,7 +605,7 @@ doSample(Wave &w, const Instr &i)
     const TextureOp &op = w.program->textures[(size_t)i.imm];
     const uint32_t *list = &w.program->lists[i.aux];
     if constexpr (std::is_same_v<T, float> || std::is_same_v<T, half>)
-        if (samplePlain(w, op, list, w.reg<T>(i.dst))) return;
+        if (sampleWave(w, op, list, w.reg<T>(i.dst))) return;
     auto at = [&](uint32_t k) { return w.regs + list[k]; };
     auto real = [&](uint32_t k, uint32_t l, uint32_t c = 0) { return ((const float *)at(k))[c * Lanes + l]; };
     auto whole = [&](uint32_t k, uint32_t l, uint32_t c = 0) { return ((const int32_t *)at(k))[c * Lanes + l]; };
@@ -514,6 +765,15 @@ doRead(Wave &w, const Instr &i)
     const TextureOp &op = w.program->textures[(size_t)i.imm];
     const uint32_t *list = &w.program->lists[i.aux];
     T *d = w.reg<T>(i.dst);
+    if constexpr (std::is_same_v<T, float> || std::is_same_v<T, half>) {
+        Spots p;
+        if (w.mask && spots(w, op, list, w.mask, p)) {
+            alignas(16) float v[4][Lanes];
+            if (p.row) soft_texels_from(p.t->format, p.t->base + p.at[0], v);
+            else soft_texels_gather(p.t->format, p.t->base, p.at, v);
+            return deliver(w, op, *p.t, v, p.mask == AllLanes ? nullptr : p.there, d);
+        }
+    }
     for (uint32_t left = w.mask; left; left &= left - 1) {
         uint32_t l = (uint32_t)__builtin_ctz(left);
         Spot p;
@@ -530,6 +790,23 @@ doWrite(Wave &w, const Instr &i)
     const TextureOp &op = w.program->textures[(size_t)i.imm];
     const uint32_t *list = &w.program->lists[i.aux];
     const T *v = (const T *)(w.regs + list[op.value]);
+    if constexpr (std::is_same_v<T, float> || std::is_same_v<T, half>) {
+        Spots p;
+        if (w.writers() && spots(w, op, list, w.writers(), p) && p.t->format->store) {
+            alignas(16) float all[4][Lanes] = {};
+            for (uint32_t k = 0; k < op.components; k++)
+                for (uint32_t l = 0; l < Lanes; l++) all[k][l] = (float)v[k * Lanes + l];
+            if (p.row) return soft_texels_to(p.t->format, all, p.t->base + p.at[0]);
+            const uint32_t bytes = p.t->format->bytes;
+            alignas(16) uint8_t raw[Lanes * 16];
+            soft_texels_to(p.t->format, all, raw);
+            for (uint32_t left = p.mask; left; left &= left - 1) {
+                uint32_t l = (uint32_t)__builtin_ctz(left);
+                memcpy(p.t->base + p.at[l], raw + l * bytes, bytes);
+            }
+            return;
+        }
+    }
     for (uint32_t left = w.writers(); left; left &= left - 1) {
         uint32_t l = (uint32_t)__builtin_ctz(left);
         Spot p;
@@ -582,26 +859,40 @@ doAtomic(Wave &w, const Instr &i)
     }
 }
 
+uint32_t
+answer(const TextureOp &op, const SoftTexture &t, uint32_t level)
+{
+    if (level >= t.levels) return 0;
+    switch (op.kind) {
+    case TextureOp::Width: return t.level[level].width;
+    case TextureOp::Height: return t.level[level].height;
+    case TextureOp::Depth: return t.level[level].depth;
+    case TextureOp::Levels: return t.levels;
+    case TextureOp::Samples: return t.samples;
+    case TextureOp::Slices: return t.slices / (op.cube ? 6 : 1);
+    default: return 0;
+    }
+}
+
 void
 doAsk(Wave &w, const Instr &i)
 {
     const TextureOp &op = w.program->textures[(size_t)i.imm];
     const uint32_t *list = &w.program->lists[i.aux];
     const uint64_t *textures = (const uint64_t *)(w.regs + list[op.texture]);
+    uint64_t handle = sameHandle(textures, w.mask);
+    uint32_t level = 0;
+    if (handle && op.kind != TextureOp::IsNull && (op.level == TextureOp::None || sameNumber((const uint32_t *)(w.regs + list[op.level]), w.mask, level)))
+        if (const SoftTexture *t = (const SoftTexture *)soft_handle_get(handle, SOFT_HANDLE_TEXTURE)) {
+            uint32_t v = answer(op, *t, level), *d = w.reg<uint32_t>(i.dst);
+            for (uint32_t l = 0; l < Lanes; l++) d[l] = v;
+            return;
+        }
     for (uint32_t l = 0; l < Lanes; l++) {
         const SoftTexture *t = w.mask >> l & 1 ? (const SoftTexture *)soft_handle_get(textures[l], SOFT_HANDLE_TEXTURE) : nullptr;
         if (op.kind == TextureOp::IsNull) { w.reg<uint8_t>(i.dst)[l] = !t; continue; }
         uint32_t level = op.level != TextureOp::None ? ((const uint32_t *)(w.regs + list[op.level]))[l] : 0, v = 0;
-        if (t && level < t->levels)
-            switch (op.kind) {
-            case TextureOp::Width: v = t->level[level].width; break;
-            case TextureOp::Height: v = t->level[level].height; break;
-            case TextureOp::Depth: v = t->level[level].depth; break;
-            case TextureOp::Levels: v = t->levels; break;
-            case TextureOp::Samples: v = t->samples; break;
-            case TextureOp::Slices: v = t->slices / (op.cube ? 6 : 1); break;
-            default: break;
-            }
+        if (t) v = answer(op, *t, level);
         w.reg<uint32_t>(i.dst)[l] = v;
     }
 }

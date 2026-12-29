@@ -384,6 +384,8 @@ build/userland/finch-metal-common-test /usr/local/bin/finch-metal-common-test
 build/userland/finch-metal-common3-test /usr/local/bin/finch-metal-common3-test
 build/userland/finch-metal-start-test /usr/local/bin/finch-metal-start-test
 build/userland/finch-metal-missing-test /usr/local/bin/finch-metal-missing-test
+build/userland/finch-metal-texels-test /usr/local/bin/finch-metal-texels-test
+userland/tests/metal-texels-test.expected /usr/local/share/finch/metal-texels-test.expected
 userland/tests/metal-missing-test.expected /usr/local/share/finch/metal-missing-test.expected
 build/userland/finch-metal-mac2-test /usr/local/bin/finch-metal-mac2-test
 build/userland/finch-mps-core-test /usr/local/bin/finch-mps-core-test

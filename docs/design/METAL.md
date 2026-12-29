@@ -49,7 +49,22 @@ Apps bring shaders in two forms:
 3. **Speed**: with LLVM there, the interpreter's program can be compiled instead. Measured on a busy 10-core M4 at 2560x1600, in CPU time a
    frame: a textured page 80-84 ms, ten blended layers of 512x512 64-66 ms, 200 rounded rectangles 62-66 ms, a gradient 48-51 ms; llvmpipe's
    (LLVM 20.1.8) 37-38, 25-26, 23-25 and 18 ms. The design is below. The commonest sampling and blending (one level, four bytes a texel, one sample) have ways of
-   their own, `samplePlain` and `outputPlain`, which must give the general way's numbers exactly.
+   their own, `sampleWave` and `outputPlain`, which must give the general way's numbers exactly.
+
+### How long ordinary frames take
+
+`finch-metal-bench` on the same M4, all CPUs, best to worst of a few runs with other work going on (2026-12-28), before and after threads that use
+the same texture were given their texels 32 at once (`userland/Metal/Soft/texels.cpp`, `sampleWave` and `spots` in `sample.cpp`):
+
+| Frame | Before | After |
+| --- | --- | --- |
+| A window with blurred panels | 30 ms | 19-20 ms |
+| 800x600, a few thousand triangles, 4 samples | 25-29 ms | 11-12 ms |
+| The same with 1 sample | 15-17 ms | 6 ms |
+| A chain of image filters in kernels | 394-537 ms | 97-107 ms |
+| MetalPerformanceShaders' filters | 906-1,016 ms | 337-338 ms |
+
+Compressed, multisampled, 1D, 3D and cube textures, anisotropic filters, border colours and comparisons still go thread by thread.
 
 ## Stages
 
@@ -429,6 +444,9 @@ It costs a library of tens of megabytes, a second way to run each instruction to
   points, depth, stencil, blending, formats, samples, resolves, attributes, instances, restarts, indirect draws, layers, views, sampled textures.
 - `metal-source-test`: a vertex and fragment pair from source; options, versions and macros; function constants; names; the errors, word by word; parts of the language one by one (SIMD-group matrices, interpolants, array views...); which types go with which operators; what programs rely on though Metal leaves it open (division by 0, coordinates that are no number, padding). On macOS it runs in an
   app with the compiler service inside, so that XPC is part of the test.
+- `metal-texels-test` (Finch only): sampling, reading and writing a wave at once gives the bits that going thread by thread gives, for 23 formats, all ways of
+  addressing and filtering, swizzles, levels, and coordinates that are far away or no number.
+- `finch-metal-bench` isn't a test: it says how long ordinary frames take.
 - `metal-claims-test`: what the feature queries promise: read-write textures of 18 formats, a thousand textures through one argument buffer, levels, interpolants, barycentric coordinates.
 - `metal-start-test`: what apps do beside drawing as they start: capture scopes, libraries that aren't there, binary archives, encoders for a binding, the stage-in region from a buffer.
 - `metal-missing-test` (Finch only): the features the device says it hasn't, their errors, and that every method of the protocols is there.
