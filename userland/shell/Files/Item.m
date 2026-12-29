@@ -317,7 +317,7 @@ items_in(NSURL *folder, BOOL hidden, NSError **error)
 
 enum { SHORTEST_IN_TEXT = 3 }; /* fewer letters are in nearly every text */
 
-static NSString *
+NSString *
 real_path(NSURL *u)
 {
     char real[PATH_MAX];

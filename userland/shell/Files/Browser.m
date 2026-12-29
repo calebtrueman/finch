@@ -164,6 +164,10 @@ enum { FOOT = 28, WORK = 34 };
     NSUInteger _listing;              /* the listing now wanted; others' results are dropped */
     dispatch_source_t _watch;
     NSArray<dispatch_source_t> *_watchToo; /* the volumes' Trashes, shown with the user's */
+    FSEventStreamRef _below;               /* what happens to the files themselves, and in the folders below */
+    BOOL _searchingAgain;
+    BOOL _searching;
+    NSTimeInterval _searchTook;
     BOOL _changing;                   /* a reload is on its way */
     NSArray<NSURL *> *_wanted;        /* to be selected once they're listed */
     BOOL _renames;                    /* and renamed */
@@ -749,6 +753,35 @@ symbol(NSString *name, NSString *says)
     for (dispatch_source_t s in _watchToo)
         dispatch_source_cancel(s);
     _watchToo = nil;
+    if (_below) {
+        FSEventStreamStop(_below);
+        FSEventStreamInvalidate(_below);
+        FSEventStreamRelease(_below);
+        _below = NULL;
+    }
+}
+
+/* Which folders something has happened in: the one that is shown, or for a search any below it. (That names come and
+   go in the folder itself is heard of sooner from its own watch.) */
+static void
+happened_below(ConstFSEventStreamRef s, void *info, size_t n, void *paths, const FSEventStreamEventFlags flags[], const FSEventStreamEventId ids[])
+{
+    Browser *b = (__bridge Browser *)info;
+    NSString *folder = [real_path(b->_folder) stringByAppendingString:@"/"];
+    if (b->_folder.path.length == 1)
+        folder = @"/";
+    BOOL here = NO, below = NO;
+    for (NSString *p in (__bridge NSArray *)paths) {
+        here = here || [p isEqualToString:folder];
+        NSString *in = [p hasPrefix:folder] ? [p substringFromIndex:folder.length - 1] : @"";
+        below = below || b->_hidden || ![in containsString:@"/."];
+    }
+    if (b->_search.stringValue.length) {
+        if (below)
+            [b searchAgain];
+    } else if (here) {
+        [b changed];
+    }
 }
 
 - (void)watch
@@ -769,6 +802,11 @@ symbol(NSString *name, NSString *says)
     dispatch_source_set_cancel_handler(s, ^{ close(fd); });
     dispatch_resume(s);
     _watch = s;
+    /* (this is let go of before the browser is: see -unwatch) */
+    FSEventStreamContext c = {.info = (__bridge void *)self};
+    _below = FSEventStreamCreate(NULL, happened_below, &c, (__bridge CFArrayRef)@[ _folder.path ], kFSEventStreamEventIdSinceNow, 0.3, kFSEventStreamCreateFlagUseCFTypes);
+    FSEventStreamSetDispatchQueue(_below, dispatch_get_main_queue());
+    FSEventStreamStart(_below);
     if (!same_file(_folder, trash_folder()))
         return;
     NSMutableArray *more = [NSMutableArray array];
@@ -804,8 +842,27 @@ symbol(NSString *name, NSString *says)
     _changing = YES;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 80 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         self->_changing = NO;
-        if (!self->_search.stringValue.length) /* (what was found stays as it is) */
+        if (!self->_search.stringValue.length) /* (what was found: -searchAgain) */
             [self reload];
+    });
+}
+
+/* Something is different where was searched: what is found now takes the place of what was, all at once. Not
+   more often than takes a twentieth of the time, at least a second apart. */
+- (void)searchAgain
+{
+    if (_searchingAgain)
+        return;
+    _searchingAgain = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MAX(1, 20 * _searchTook) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        self->_searchingAgain = NO;
+        NSString *text = [self->_search.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if (!text.length || !self->_below)
+            return;
+        if (self->_searching || self->_editor)
+            [self searchAgain];
+        else
+            [self find:text listing:++self->_listing again:YES];
     });
 }
 
@@ -823,7 +880,7 @@ symbol(NSString *name, NSString *says)
     /* (in a small window the name needs the room more than the kind, which its icon shows) */
     [_table tableColumnWithIdentifier:@"kind"].hidden = text.length && NSWidth(_tableFrame.frame) < 680;
     if (text.length) {
-        [self find:text listing:mine];
+        [self find:text listing:mine again:NO];
         return;
     }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -842,11 +899,14 @@ symbol(NSString *name, NSString *says)
     });
 }
 
-- (void)find:(NSString *)text listing:(NSUInteger)mine
+- (void)find:(NSString *)text listing:(NSUInteger)mine again:(BOOL)again
 {
     NSURL *folder = _folder;
     BOOL hidden = _hidden;
     __block BOOL first = YES;
+    NSMutableArray<FileItem *> *all = [NSMutableArray array]; /* (again: shown when it's whole) */
+    NSTimeInterval began = NSProcessInfo.processInfo.systemUptime;
+    _searching = YES;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         search_in(folder, text, hidden, ^BOOL(NSArray<FileItem *> *found, BOOL done) {
             __block BOOL go_on = YES;
@@ -854,12 +914,22 @@ symbol(NSString *name, NSString *says)
                 go_on = mine == self->_listing;
                 if (go_on && self->_editor) {
                     self->_stale = YES;
+                    self->_searching = NO;
                     go_on = NO;
+                }
+                if (go_on && done) {
+                    self->_searching = NO;
+                    self->_searchTook = NSProcessInfo.processInfo.systemUptime - began;
+                }
+                if (go_on && again) {
+                    [all addObjectsFromArray:found];
+                    if (!done)
+                        return;
                 }
                 if (!go_on || (!found.count && !first && !done))
                     return;
                 self->_trouble = nil;
-                [self showItems:[self sorted:first ? found : [self->_items arrayByAddingObjectsFromArray:found]] selecting:nil];
+                [self showItems:[self sorted:again ? all : first ? found : [self->_items arrayByAddingObjectsFromArray:found]] selecting:nil];
                 first = NO;
                 if (!done)
                     self->_empty.stringValue = self->_items.count ? @"" : @"Searching…";

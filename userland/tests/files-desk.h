@@ -4,6 +4,7 @@
  * apps that open files, and folders in it, on a headless window server; keys, drags and waiting for what comes of them.
  */
 #import "desktop-test.h"
+#include "fsevents-host.h"
 #include <mach/mach.h>
 #include <servers/bootstrap.h>
 #include <sys/stat.h>
@@ -231,6 +232,10 @@ static void
 start_files(char **argv)
 {
     server = start_desktop(argv[1]);
+    if (!fsevents_host_beside(home.fileSystemRepresentation)) {
+        printf("no fseventsd\n");
+        exit(1);
+    }
     char service[64];
     snprintf(service, sizeof service, "org.finch.test.appleeventsd.%d", getpid());
     setenv("FINCH_APPLEEVENTSD", service, 1);

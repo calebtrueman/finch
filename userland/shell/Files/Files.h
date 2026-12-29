@@ -33,6 +33,7 @@
 
 /* A name on the disk as people see it, and back (a slash is kept as a colon). */
 NSString *shown_name(NSURL *url);
+NSString *real_path(NSURL *url);
 NSString *disk_name(NSString *shown);
 NSString *shown_size(long long bytes);
 NSString *shown_date(NSDate *date);

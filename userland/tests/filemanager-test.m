@@ -199,6 +199,23 @@ main(int argc, char **argv)
         ESCAPE;
         settle();
 
+        write_file(@"Letters/later one.txt", @"1");
+        press(3, 'f', CMD);
+        type("later");
+        settle();
+        RETURN;
+        settle();
+        write_file(@"Drawings/deep/later two.txt", @"2");
+        usleep(3500000);
+        press(0, 'a', CMD);
+        press(2, 'd', CMD);
+        printf("one that comes later is found as well: %d %d\n", comes(@"Letters/later one copy.txt"), comes(@"Drawings/deep/later two copy.txt"));
+        settle();
+        for (NSString *n in @[ @"Letters/later one.txt", @"Letters/later one copy.txt", @"Drawings/deep" ])
+            [fm removeItemAtPath:at(n) error:NULL];
+        ESCAPE;
+        settle();
+
         printf("-- for other apps\n");
         [ws activateFileViewerSelectingURLs:@[ [NSURL fileURLWithPath:at(@"Letters/first.txt")] ]];
         printf("a file is revealed: its folder is shown %d", shown(@"Letters"));
