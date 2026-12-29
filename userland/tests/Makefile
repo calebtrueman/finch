@@ -1431,10 +1431,6 @@ $(OUT)/finch-urlsession-coding-test: urlsession-coding-test.m
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Foundation -lcompression -lz
 
 # HTTPS server-trust challenges, compared with Apple's using a local TLS server.
-all: $(OUT)/finch-cookie-rules-test $(OUT)/finch-urlsession-privacy-test
-$(OUT)/finch-cookie-rules-test $(OUT)/finch-urlsession-privacy-test: $(OUT)/finch-%: %.m
-all: $(OUT)/finch-urlsession-addresses-test
-$(OUT)/finch-urlsession-addresses-test: urlsession-addresses-test.m
 all: $(OUT)/finch-urlsession-addresses-test $(OUT)/finch-cookie-rules-test $(OUT)/finch-urlsession-privacy-test $(OUT)/finch-urlcache-files-test
 $(OUT)/finch-urlsession-addresses-test $(OUT)/finch-cookie-rules-test $(OUT)/finch-urlsession-privacy-test $(OUT)/finch-urlcache-files-test: $(OUT)/finch-%: %.m
 	@mkdir -p $(OUT)
@@ -2823,9 +2819,6 @@ $(OUT)/finch-avcomposition-overlay-test: avcomposition-overlay-test.swift avfoun
 	@mkdir -p $(OUT)
 	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -parse-as-library -O -import-objc-header avfoundation-overlay-test.h -o $@ $< $(OUT)/avfoundation-overlay-fixture.o -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreGraphics -framework ImageIO
 	codesign -f -s - -i org.finch.test.avcomposition-overlay $@
-$(OUT)/finch-avmedia-modes-test: avmedia-modes-test.m avfoundation-overlay-test.h $(OUT)/avfoundation-overlay-fixture.o
-	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< $(OUT)/avfoundation-overlay-fixture.o -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreGraphics -framework ImageIO -framework Foundation
 
 all: $(OUT)/finch-avanimationtool-test
 $(OUT)/finch-avanimationtool-test: avanimationtool-test.m avfoundation-overlay-test.h $(OUT)/avfoundation-overlay-fixture.o

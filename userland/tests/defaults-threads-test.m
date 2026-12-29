@@ -16,6 +16,7 @@ enum { THREADS = 8, SUITES = 30, TIMES = 40 };
 int
 main(int argc, char **argv)
 {
+    (void)argc;
     @autoreleasepool {
         if (!getenv("DEFAULTS_THREADS_HOME")) {
             char home[] = "/tmp/defaults-threads.XXXXXX";
