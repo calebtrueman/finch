@@ -2,8 +2,12 @@
 /*
  * AVTime.h's additions: CMTime, CMTimeRange and CMTimeMapping as NSValues, and coded by
  * key as CoreMedia's dictionary forms (CMTimeCopyAsDictionary and its kin), as Apple's.
+ *
+ * They are here and not in AVFoundation because WebKit uses them in an app's process without loading it: on macOS some
+ * other framework always has.
  */
-#import "AVFInternal.h"
+#import <AVFoundation/AVTime.h>
+#import <CoreMedia/CoreMedia.h>
 
 @implementation NSValue (NSValueCMTimeExtensions)
 

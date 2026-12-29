@@ -103,7 +103,7 @@ COMPARE=(
     "cf-classes-test|" "cf-associated-test|" "security-import-test|" "security-legacy-test|" "network-tls-metadata-test|" "distnotify-test|" "file-replace-test|" "new-classes-test|" "websocket-test|" "do-test|" "foundation-edges-test|" "appkit-edges-test|" "appkit-classes-test|" "archive-test|" "predicate-test|" "measurement-test|" "bridge-test|" "streams-test|" "documents-test|"
     "files-test|" "xmlparser-test|" "cfnotify-test|" "l10n-test|" "uti-test|" "cg-test|" "cg-overlay-test|" "cg-api-test|" "cg-hdr-test|" "cg-private-test|" "cg-region-test|" "foundation-overlay-test|" "swift-predicate-test|" "predicate-options-test|" "swift-messages-test|" "foundation-values-test|" "swift-text-test|" "swift-values-test|" "foundation-old-test|" "cf-usernotification-test|" "foundation-private-test|" "metal-tessellation-test|source" "print-operation-test|" "avloading-test|" "coredata-sqlite-test|" "coredata-conflicts-test|" "coredata-overlay-test|" "coredata-validation-test|" "coredata-objects-test|" "coreimage-filters-test|" "ogg-test|" "coremedia-bridge-test|" "avtimed-metadata-test|" "avfoundation-async-test|" "avmedia-modes-test|" "audiofile-tags-test|" "audiofile-far-test|" "storekit-test|" "storekit-swift-test|" "keylayouts-test|" "metal-common3-test|source" "metal-mac2-test|source" "swiftdata-schema-test|" "swiftdata-context-test|" "swiftdata-store-test|" "swiftdata-migration-test|" "avmetadata-files-test|" "coreimage-barcode-test|"
     "cg-draw-test|userland/tests/cg-draw-reference.bin" "cgpdf-test|" "imageio-test|" "imageio-gif-test|" "imageio-metadata-test|" "imageio-heif-test|" "imageio-heic-test|" "imageio-heic-test|--without" "videotoolbox-hevc-test|" "videotoolbox-hevc-test|--without"
-    "ct-test|" "quartzcore-test|" "calayer-test|" "ca-animation-test|" "ca-webkit-test|" "appkit-animator-test|" "uifoundation-test|userland/tests/uifoundation-reference.bin" "text-metrics-test|" "appkit-core-test|" "appkit-gaps-test|" "appkit-draw-test|userland/tests/appkit-draw-reference.bin" "accelerate-test|" "vdsp-test|" "vmisc-test|" "blas-test|" "vimage-test|" "quadrature-test|" "linearalgebra-test|" "sparseblas-test|" "sparse-test|" "lapack-test|" "blas-args-test|" "urlsession-http2-test|" "urlsession-coding-test|" "urlsession-keepalive-test|" "urlsession-ntlm-test|" "defaults-arguments-test|" "bootstrap-register-test|" "data-detector-test|" "content-types-test|" "bnns-test|" "ct-layout-test|" "ct-fonts-test|" "ct-css-test|" "cgstyle-test|" "appkit-flipped-layer-test|" "cfurl-loading-test|" "webkit-calls-test|" "scrollerimp-test|" "webview-test|" "wkwebview-test|" "urlconnection-test|" "urlsession-http3-test|" "appkit-button-metrics-test|"
+    "ct-test|" "quartzcore-test|" "calayer-test|" "ca-animation-test|" "ca-webkit-test|" "appkit-animator-test|" "uifoundation-test|userland/tests/uifoundation-reference.bin" "text-metrics-test|" "appkit-core-test|" "appkit-gaps-test|" "appkit-draw-test|userland/tests/appkit-draw-reference.bin" "accelerate-test|" "vdsp-test|" "vmisc-test|" "blas-test|" "vimage-test|" "quadrature-test|" "linearalgebra-test|" "sparseblas-test|" "sparse-test|" "lapack-test|" "blas-args-test|" "urlsession-http2-test|" "urlsession-coding-test|" "urlsession-keepalive-test|" "urlsession-ntlm-test|" "defaults-arguments-test|" "bootstrap-register-test|" "data-detector-test|" "content-types-test|" "bnns-test|" "ct-layout-test|" "ct-fonts-test|" "ct-css-test|" "cgstyle-test|" "appkit-flipped-layer-test|" "cfurl-loading-test|" "webkit-calls-test|" "scrollerimp-test|" "webview-test|" "wkwebview-test|" "wkwebview-pages-test|userland/tests/wkwebview-pages-test.js ${R}/Fonts/LiberationSans-Regular.ttf" "urlconnection-test|" "urlsession-http3-test|" "appkit-button-metrics-test|"
     "appkit-containers-test|" "appkit-controls-test|${B}/controls-test.nib" "appkit-menu-test|${B}/menu-test.nib"
     "appkit-text-test|${B}/appkit-text-test.nib" "appkit-document-test|${B}" "nib-test|${B}/nib-test.nib"
     "appkit-layout-test|${B}" "appkit-bindings-test|${B}/appkit-bindings-test.nib" "appkit-panels-test|"
@@ -244,7 +244,7 @@ for entry in "${COMPARE[@]}"; do
         export FINCH_METAL_COMPILER="${FINCH_ROOT}/${B}/metal-compiler/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService"
         [[ -x "${FINCH_METAL_COMPILER}" ]] || bin=""
     fi
-    if [[ ! -x "${bin}" || ( "${name}" == wkwebview-test && -z "${WEBKIT}" ) ]]; then
+    if [[ ! -x "${bin}" || ( "${name}" == wkwebview-*test && -z "${WEBKIT}" ) ]]; then
         report "${name}" "not built"
         skip=$((skip + 1))
         continue
@@ -289,8 +289,8 @@ for entry in "${COMPARE[@]}"; do
             apple_status=$?
             "${bin}" "${FINCH_ROOT}/build/root/usr/lib/system/libquarantine.dylib" > "${TMP}/finch" 2> "${TMP}/finch.err"
             finch_status=$?
-        elif [[ "${name}" == wkwebview-test ]]; then
-            "${bin}" > "${TMP}/apple" 2> "${TMP}/apple.err"
+        elif [[ "${name}" == wkwebview-*test ]]; then
+            "${bin}" ${args} > "${TMP}/apple" 2> "${TMP}/apple.err"
             apple_status=$?
             # (a profile Finch's libsandbox compiles is for Finch's kernel. WebKit's processes find Finch's fonts by
             # the last variable. They run in Finch's own theme, not Classic: pages look the same in both.)
@@ -300,7 +300,7 @@ for entry in "${COMPARE[@]}"; do
             libs="${LIBS/${TMP}\/lib:/${TMP}/weblib:}"
             fw="${WEBKIT}:${WEBKIT}/WebKit.framework/Versions/A/Frameworks:${FW}"
             DYLD_FRAMEWORK_PATH="${fw}" DYLD_LIBRARY_PATH="${libs}" __XPC_DYLD_FRAMEWORK_PATH="${fw//build\/root/${FINCH_ROOT}/build/root}" \
-                __XPC_DYLD_LIBRARY_PATH="${libs//build\/root/${FINCH_ROOT}/build/root}" __XPC_FINCH_FONT_DIRS="${FINCH_ROOT}/${R}/Fonts" FINCH_FONT_DIRS="${R}/Fonts" "${bin}" > "${TMP}/finch" 2> "${TMP}/finch.err"
+                __XPC_DYLD_LIBRARY_PATH="${libs//build\/root/${FINCH_ROOT}/build/root}" __XPC_FINCH_FONT_DIRS="${FINCH_ROOT}/${R}/Fonts" FINCH_FONT_DIRS="${R}/Fonts" "${bin}" ${args} > "${TMP}/finch" 2> "${TMP}/finch.err"
             finch_status=$?
         else
             "${bin}" ${args} > "${TMP}/apple" 2> "${TMP}/apple.err"

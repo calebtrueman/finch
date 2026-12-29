@@ -314,3 +314,19 @@ follow the theme.
    process the roots, as on macOS, and trustd judges for it ([SECURITY.md](SECURITY.md)).
 6. **The sandbox profiles** in Finch's kernel: done. Then media, then ANGLE for WebGL. WebRTC and WebGPU last: libwebrtc is
    the largest single part, and Finch's Metal has no device yet.
+
+## What pages use (2026-12-28)
+
+`wkwebview-pages-test` runs over a hundred small checks in a page with JavaScript on, one for each thing ordinary sites
+use: loading, modules, workers, WebAssembly, storage, history, layout, fonts, canvas, SVG, sound, cryptography. The
+answers are macOS's. It found that a page with an `<audio>` element ended the app: WebKit takes for granted that some
+framework has put `CMTime` into `NSValue`, which is CoreMedia's part in Finch.
+
+What it finds missing is left out of the comparison and runs by name (`missing` in its script). In order of how many
+sites it breaks:
+
+1. `MediaSource` takes no format: most video sites stream through it. It needs AVFoundation's `AVStreamDataParser`.
+2. WebGL: maps, games, 3D. WebKit is built without ANGLE.
+3. `getUserMedia` and WebRTC: calls and meetings.
+4. WebM (VP8, VP9) and HEVC: few sites have no other format. AV1 is there.
+5. WebCodecs, WebTransport, WebGPU: sites that use them mostly have another way.
