@@ -690,7 +690,26 @@ played_spans(AVAssetTrack *track)
     return out;
 }
 
+/* (macOS's immutable class answers the setters too, though its header doesn't say so) */
+@implementation AVVideoComposition (FinchSetters)
+- (void)setCustomVideoCompositorClass:(Class<AVVideoCompositing>)value { [self _finchSetCustomVideoCompositorClass:value]; }
+- (void)setFrameDuration:(CMTime)value { [self _finchSetFrameDuration:value]; }
+- (void)setSourceTrackIDForFrameTiming:(CMPersistentTrackID)value { [self _finchSetSourceTrackIDForFrameTiming:value]; }
+- (void)setRenderSize:(CGSize)value { [self _finchSetRenderSize:value]; }
+- (void)setRenderScale:(float)value { [self _finchSetRenderScale:value]; }
+- (void)setInstructions:(NSArray<id<AVVideoCompositionInstruction>> *)value { [self _finchSetInstructions:value]; }
+- (void)setAnimationTool:(AVVideoCompositionCoreAnimationTool *)value { [self _finchSetAnimationTool:value]; }
+- (void)setSourceSampleDataTrackIDs:(NSArray<NSNumber *> *)value { [self _finchSetSourceSampleDataTrackIDs:value]; }
+- (void)setOutputBufferDescription:(NSArray *)value { [self _finchSetOutputBufferDescription:value]; }
+- (void)setSpatialVideoConfigurations:(NSArray<AVSpatialVideoConfiguration *> *)value { [self _finchSetSpatialVideoConfigurations:value]; }
+- (void)setColorPrimaries:(NSString *)value { [self _finchSetColorPrimaries:value]; }
+- (void)setColorYCbCrMatrix:(NSString *)value { [self _finchSetColorYCbCrMatrix:value]; }
+- (void)setColorTransferFunction:(NSString *)value { [self _finchSetColorTransferFunction:value]; }
+- (void)setPerFrameHDRDisplayMetadataPolicy:(AVVideoCompositionPerFrameHDRDisplayMetadataPolicy)value { [self _finchSetHDRPolicy:value]; }
+@end
+
 @implementation AVMutableVideoComposition
+@dynamic sourceSampleDataTrackIDs;
 @dynamic customVideoCompositorClass, frameDuration, sourceTrackIDForFrameTiming, renderSize, renderScale, instructions, animationTool, outputBufferDescription, spatialVideoConfigurations;
 + (AVMutableVideoComposition *)videoComposition { return [[self alloc] init]; }
 + (AVMutableVideoComposition *)videoCompositionWithPropertiesOfAsset:(AVAsset *)asset
@@ -793,22 +812,9 @@ played_spans(AVAssetTrack *track)
 {
     if (completionHandler) completionHandler([self videoCompositionWithPropertiesOfAsset:asset prototypeInstruction:prototypeInstruction], nil);
 }
-- (void)setCustomVideoCompositorClass:(Class<AVVideoCompositing>)value { [self _finchSetCustomVideoCompositorClass:value]; }
-- (void)setFrameDuration:(CMTime)value { [self _finchSetFrameDuration:value]; }
-- (void)setSourceTrackIDForFrameTiming:(CMPersistentTrackID)value { [self _finchSetSourceTrackIDForFrameTiming:value]; }
-- (void)setRenderSize:(CGSize)value { [self _finchSetRenderSize:value]; }
-- (void)setRenderScale:(float)value { [self _finchSetRenderScale:value]; }
-- (void)setInstructions:(NSArray<id<AVVideoCompositionInstruction>> *)value { [self _finchSetInstructions:value]; }
-- (void)setAnimationTool:(AVVideoCompositionCoreAnimationTool *)value { [self _finchSetAnimationTool:value]; }
-- (void)setSourceSampleDataTrackIDs:(NSArray<NSNumber *> *)value { [self _finchSetSourceSampleDataTrackIDs:value]; }
-- (void)setOutputBufferDescription:(NSArray *)value { [self _finchSetOutputBufferDescription:value]; }
-- (void)setSpatialVideoConfigurations:(NSArray<AVSpatialVideoConfiguration *> *)value { [self _finchSetSpatialVideoConfigurations:value]; }
 - (id)copyWithZone:(NSZone *)zone { return [self _finchImmutableCopy]; }
 @end
 
 @implementation AVMutableVideoComposition (AVMutableVideoCompositionColorimetery)
-- (void)setColorPrimaries:(NSString *)value { [self _finchSetColorPrimaries:value]; }
-- (void)setColorYCbCrMatrix:(NSString *)value { [self _finchSetColorYCbCrMatrix:value]; }
-- (void)setColorTransferFunction:(NSString *)value { [self _finchSetColorTransferFunction:value]; }
-- (void)setPerFrameHDRDisplayMetadataPolicy:(AVVideoCompositionPerFrameHDRDisplayMetadataPolicy)value { [self _finchSetHDRPolicy:value]; }
+@dynamic colorPrimaries, colorYCbCrMatrix, colorTransferFunction, perFrameHDRDisplayMetadataPolicy;
 @end
