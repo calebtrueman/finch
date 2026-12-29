@@ -64,7 +64,7 @@ fills in.
 | **Frameworks** | 71.3% of the 566,762 public API items in the macOS 26.4 SDK are there ([by framework](COMPATIBILITY.md)). Tests compare behaviour with Apple's. | Whole frameworks, listed below. |
 | **Apps** | 19 of Apple's 65 apps have all they import, and start. 10 of them pass scripted tasks ([which](APPS.md)). | The rest of Apple's apps; most third-party apps. |
 | **Web** | Finch's build of WebKit shows pages of local servers in a window, with downloads, printing and media, for the root user. | The same for every user (their cache folders aren't made yet); ordinary sites, not tried yet. |
-| **Desktop** | Login window, launcher, menus, the Rail, a file manager, window placement, Day and Night. | Settings, saved workbenches, icons. |
+| **Desktop** | Login window, launcher, menus, the Rail, a file manager, window placement, Day and Night. | Resizing windows with the mouse, Settings, saved workbenches, icons. |
 | **Hardware** | Nothing on the real machine yet. | All of it. |
 
 ## What's being done
@@ -84,6 +84,10 @@ single apps.
   - [x] The rest of HIToolbox's 64-bit API; eight keyboard layouts
   - [ ] CoreImage's missing filters (most are in)
   - [x] Perspective and transitions in layers another process shows
+  - [ ] Calls that are there and do nothing yet, by what a user notices: resizing a window with the
+        mouse, an app's own cursors, tooltips, windows that mustn't be captured, moving or hiding the
+        window's buttons, subtitles, hiding and activating other apps, badges, spelling, focus rings
+  - [ ] Accessibility between apps, for window managers and screen readers
 - **SwiftUI and data**
   - [x] Windows, forms, lists, tables, documents, commands, hosting both ways
   - [x] The sizes of controls, pinned list headers

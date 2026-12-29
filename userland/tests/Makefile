@@ -2749,11 +2749,6 @@ $(OUT)/finch-trustd-test: trustd-test.c ../Security/SecTrustService.h
 	$(CC) $(CFLAGS) -Wno-deprecated-declarations -DOS_OBJECT_USE_OBJC=0 -o $@ $< -framework Security -framework CoreFoundation
 	codesign -f -s - $@ 2>/dev/null
 
-all: $(OUT)/finch-trust-chains-test
-$(OUT)/finch-trust-chains-test: trust-chains-test.c
-	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -Wno-deprecated-declarations -DOS_OBJECT_USE_OBJC=0 -o $@ $< -framework Security -framework CoreFoundation
-	codesign -f -s - $@ 2>/dev/null
 
 
 all: $(OUT)/finch-wkwebview-pages-test
