@@ -256,6 +256,9 @@ that lie inside executables (Chromium's Skia and ANGLE, Flutter's Impeller, Zed,
 
 ## Whether it should be the default
 
+Not yet. Until then Finch's own frameworks get the software device by naming it: `FinchMTLCreateSoftwareDevice` (`MTLRuntime.m`, a private export), which needs no variable
+and leaves the default as it is.
+
 Not yet. "No device" is a state programs know well; a device they can't use, or that's slower than what they do without one, is worse.
 Read in the sources (2026-12-27: Chromium 84d92ed5b64a, ANGLE b96aa2130208, Dawn 799aeec2346f, Skia 0a22edf288f3, WebKit c64d0eecdb57), this is
 what happens without a Metal device:

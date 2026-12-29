@@ -26,6 +26,15 @@ device(void)
     return wanted ? FinchMTLDevice.shared : nil;
 }
 
+/* For Finch's own frameworks, which name the software device to get it (dlsym, or declared by the
+   caller): it's there without the variable, and the system's default stays what it is. */
+extern id<MTLDevice> FinchMTLCreateSoftwareDevice(void) NS_RETURNS_RETAINED;
+id<MTLDevice>
+FinchMTLCreateSoftwareDevice(void)
+{
+    return FinchMTLDevice.shared;
+}
+
 id<MTLDevice>
 MTLCreateSystemDefaultDevice(void)
 {

@@ -7,6 +7,7 @@
  */
 #import "metal-device.h"
 #import <Metal/Metal.h>
+#import <dlfcn.h>
 #import <objc/runtime.h>
 
 static void
@@ -58,6 +59,11 @@ main(int argc, char **argv)
             NSArray *watched = MTLCopyAllDevicesWithObserver(&observer, ^(id<MTLDevice> d, MTLDeviceNotificationName n) {});
             printf("with observer %lu, observer %d\n", (unsigned long)watched.count, observer != nil);
             MTLRemoveDeviceObserver(observer);
+            /* Who names the software device gets it all the same; the default stays none. */
+            typedef id<MTLDevice> (*Create)(void) NS_RETURNS_RETAINED;
+            Create create = (Create)dlsym(RTLD_DEFAULT, "FinchMTLCreateSoftwareDevice");
+            id<MTLDevice> named = create ? create() : nil;
+            printf("by its name: %s; the default %s\n", named.name.UTF8String, MTLCreateSystemDefaultDevice().name.UTF8String);
             return 0;
         }
         for (NSString *name in @[ @"MTLTextureDescriptor", @"MTLSamplerDescriptor", @"MTLRenderPipelineDescriptor",
