@@ -591,6 +591,7 @@ build/userland/finch-appleevents-build-test /usr/local/bin/finch-appleevents-bui
 build/userland/finch-collation-keys-test /usr/local/bin/finch-collation-keys-test
 build/userland/finch-file-operations-test /usr/local/bin/finch-file-operations-test
 build/userland/finch-searchkit-test /usr/local/bin/finch-searchkit-test
+build/userland/finch-components-test /usr/local/bin/finch-components-test
 build/userland/finch-iconref-test /usr/local/bin/finch-iconref-test
 build/userland/finch-carboncore-small-test /usr/local/bin/finch-carboncore-small-test
 build/userland/finch-thread-manager-test /usr/local/bin/finch-thread-manager-test

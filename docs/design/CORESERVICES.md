@@ -264,3 +264,21 @@ differs. ImageIO also reads the older 24-bit pictures in an icon file (`is32`, `
   one up. A mask comes back as it was put in, which it doesn't on macOS.
 - `HIShapeCreateWithQDRgn` and `HIShapeGetAsQDRgn` are left out: Finch has no QuickDraw
   regions.
+
+**Components.** `CarbonCore/Components.c` is the Component Manager of one process:
+components registered as a routine or from the `thng` resources of a bundle, in macOS's
+order, with instances, delegation, capturing and versions. `components-test` compares it.
+AppleScript and the generic scripting system are registered; macOS also has JavaScript.
+`CarbonCore/CoreEndian.c` turns resources' numbers around when the Resource Manager reads
+and writes them, as macOS does: with the program's own procedures, and for the types in its
+table. Menus, dialogs, controls, windows, cursors, fonts, sounds and terminologies aren't
+in it, so these come with the file's order of bytes.
+
+- A component that asks to be told (`cmpWantsRegisterMessage`) is asked whenever a new one
+  is first looked for; macOS asks only those that are there at the first search.
+- `CaptureComponent` without one of the two gives NULL. The search mask that
+  `GetComponentInfo` gives back is 0, where macOS has a number of its own there.
+- A component of a resource file inside a bundle opens with that bundle's code; macOS wants
+  the bundle itself to be registered.
+- Aliases (`thga`) and public resources (`thnr`) aren't read, and no list of public
+  resources is made: that takes QuickTime's atom containers.

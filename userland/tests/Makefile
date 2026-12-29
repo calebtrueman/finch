@@ -2076,6 +2076,11 @@ all: $(OUT)/finch-iconref-finch-test
 $(OUT)/finch-iconref-finch-test: iconref-finch-test.m
 	$(CC) $(CFLAGS) -fpascal-strings -Wno-deprecated-declarations -Wno-sign-compare -framework AppKit -framework Carbon -o $@ $<
 
+# The Component Manager and Core Endian (diff Apple's and Finch's).
+all: $(OUT)/finch-components-test
+$(OUT)/finch-components-test: components-test.c
+	$(CC) $(CFLAGS) -Wno-unused-parameter -fpascal-strings -Wno-multichar -Wno-four-char-constants -Wno-deprecated-declarations -framework Carbon -o $@ $<
+
 # SearchKit: documents, terms, indexes, queries, summaries (diff Apple's and Finch's).
 all: $(OUT)/finch-searchkit-test
 $(OUT)/finch-searchkit-test: searchkit-test.m

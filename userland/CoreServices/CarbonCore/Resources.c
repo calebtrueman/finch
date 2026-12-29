@@ -20,6 +20,7 @@
 FINCH_HIDDEN OSErr _FinchRefPath(const FSRef *ref, char *out, size_t size);
 FINCH_HIDDEN OSErr _FinchPathRef(const char *path, FSRef *ref, Boolean *isDirectory, bool follow);
 FINCH_HIDDEN OSErr _FinchErrnoToOSErr(int e);
+FINCH_HIDDEN OSErr _FinchResourceFileRef(ResFileRefNum number, FSRef *ref);
 FINCH_HIDDEN int _FinchForkKind(UniCharCount forkNameLength, const UniChar *forkName);
 
 struct res {
@@ -53,7 +54,7 @@ static ResFileRefNum current = -1;
 static ResFileRefNum next_ref = 4000;
 static __thread OSErr res_err;
 static Boolean res_load = 0xff;
-static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER; /* (flippers are called with it) */
 
 OSErr ResError(void) { return res_err; }
 Boolean LMGetResLoad(void) { return res_load; }
@@ -182,12 +183,11 @@ serialize(struct rfile *f, size_t *outSize)
         struct res *r = &f->v[i];
         if (r->h && *r->h) {  /* a loaded resource's handle holds its current data */
             Size n = GetHandleSize(r->h);
-            if (n != r->size || memcmp(*r->h, r->data, n)) {
-                free(r->data);
-                r->data = malloc(n ? n : 1);
-                memcpy(r->data, *r->h, n);
-                r->size = n;
-            }
+            free(r->data);
+            r->data = malloc(n ? n : 1);
+            memcpy(r->data, *r->h, n);
+            r->size = n;
+            CoreEndianFlipData(kCoreEndianResourceManagerDomain, r->type, r->id, r->data, (ByteCount)n, true);
         }
         dataLen += 4 + r->size;
         if (r->named)
@@ -613,13 +613,26 @@ HomeResFile(Handle theResource)
     return r ? f->ref : -1;
 }
 
+/* The file that a resource file's number is of. */
+OSErr
+_FinchResourceFileRef(ResFileRefNum number, FSRef *ref)
+{
+    pthread_mutex_lock(&lock);
+    struct rfile *f = file_of(number);
+    OSErr error = f ? _FinchPathRef(f->path, ref, NULL, true) : resFNotFound;
+    pthread_mutex_unlock(&lock);
+    return error;
+}
+
 static Handle
 load(struct res *r)
 {
     if (!r->h) {
         r->h = res_load ? NewHandle(r->size) : NewEmptyHandle();
-        if (r->h && res_load)
+        if (r->h && res_load) {
             memcpy(*r->h, r->data, r->size);
+            CoreEndianFlipData(kCoreEndianResourceManagerDomain, r->type, r->id, *r->h, (ByteCount)r->size, false);
+        }
         if (r->h)
             HSetRBit(r->h);
     }
@@ -841,8 +854,10 @@ LoadResource(Handle theResource)
     struct res *r = res_of(theResource, NULL);
     if (r && !*theResource) {
         ReallocateHandle(theResource, r->size);
-        if (*theResource)
+        if (*theResource) {
             memcpy(*theResource, r->data, r->size);
+            CoreEndianFlipData(kCoreEndianResourceManagerDomain, r->type, r->id, *theResource, (ByteCount)r->size, false);
+        }
     }
     res_err = r ? noErr : resNotFound;
     pthread_mutex_unlock(&lock);
