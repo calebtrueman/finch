@@ -5,6 +5,7 @@
 #include <OSServices/CSIdentityAuthority.h>
 #include <OSServices/CSIdentityQuery.h>
 #include <SystemConfiguration/SCDynamicStoreCopySpecific.h>
+#include <dlfcn.h>
 #include <membership.h>
 #include <grp.h>
 #include <pwd.h>
@@ -39,6 +40,7 @@ struct __CSIdentity {
     Boolean hidden;
     Boolean deleted;
     Boolean dirty;
+    CFStringRef password; /* to be set at the commit */
     pthread_mutex_t clientLock;
     Boolean clientLockInitialized;
     Boolean clientRemoved;
@@ -95,6 +97,7 @@ identity_finalize(CFTypeRef value)
     if (identity->certificate) CFRelease(identity->certificate);
     if (identity->aliases) CFRelease(identity->aliases);
     if (identity->members) CFRelease(identity->members);
+    if (identity->password) CFRelease(identity->password);
     if (identity->clientLockInitialized) pthread_mutex_destroy(&identity->clientLock);
 }
 
@@ -313,6 +316,7 @@ identity_copy(CFAllocatorRef allocator, CSIdentityRef source)
     copy->enabled = source->enabled;
     copy->deleted = source->deleted;
     copy->dirty = source->dirty;
+    copy->password = source->password ? CFRetain(source->password) : NULL;
     if (source->emailAddress) copy->emailAddress = CFRetain(source->emailAddress);
     if (source->imageURL) copy->imageURL = CFRetain(source->imageURL);
     if (source->imageData) copy->imageData = CFRetain(source->imageData);
@@ -587,6 +591,73 @@ CSIdentityRemoveClient(CSIdentityRef identity)
     pthread_mutex_unlock(&identity->clientLock);
 }
 
+/* The user's record in Open Directory, which has the passwords. It is loaded when asked for: it needs this library's
+   own neighbours. */
+static CFTypeRef
+copy_record(CSIdentityRef identity, void **library)
+{
+    typedef CFTypeRef (*NodeCreate)(CFAllocatorRef, CFTypeRef, uint32_t, CFErrorRef *);
+    typedef CFTypeRef (*CopyRecord)(CFTypeRef, CFStringRef, CFStringRef, CFTypeRef, CFErrorRef *);
+    static const uint32_t localNodes = 0x2200;
+    *library = NULL;
+    if (!is_identity(identity) || identity->identityClass != kCSIdentityClassUser || !identity->posixName)
+        return NULL;
+    void *directory = dlopen("/System/Library/Frameworks/OpenDirectory.framework/Versions/A/Frameworks/CFOpenDirectory.framework/Versions/A/CFOpenDirectory", RTLD_LAZY);
+    NodeCreate create = directory ? (NodeCreate)dlsym(directory, "ODNodeCreateWithNodeType") : NULL;
+    CopyRecord copy = directory ? (CopyRecord)dlsym(directory, "ODNodeCopyRecord") : NULL;
+    CFTypeRef node = create && copy ? create(NULL, NULL, localNodes, NULL) : NULL;
+    CFTypeRef record = node ? copy(node, CFSTR("dsRecTypeStandard:Users"), identity->posixName, NULL, NULL) : NULL;
+    if (node) CFRelease(node);
+    *library = directory;
+    return record;
+}
+
+Boolean
+CSIdentityAuthenticateUsingPassword(CSIdentityRef user, CFStringRef password)
+{
+    void *library;
+    CFTypeRef record = password ? copy_record(user, &library) : NULL;
+    if (!record)
+        return false;
+    bool (*verify)(CFTypeRef, CFStringRef, CFErrorRef *) = dlsym(library, "ODRecordVerifyPassword");
+    Boolean ok = verify && verify(record, password, NULL);
+    CFRelease(record);
+    return ok;
+}
+
+void
+CSIdentitySetPassword(CSIdentityRef user, CFStringRef password)
+{
+    if (!is_identity(user) || user->identityClass != kCSIdentityClassUser)
+        return;
+    if (user->password) CFRelease(user->password);
+    user->password = password ? CFStringCreateCopy(NULL, password) : NULL;
+}
+
+/* A password can be set, by root; nothing else of an account can. */
+static Boolean
+commit(CSIdentityRef identity, CFErrorRef *error)
+{
+    if (identity->dirty) {
+        if (error) *error = identity_error(kCSIdentityAuthorityNotAccessibleErr, CFSTR("The local identity service is unavailable"));
+        return false;
+    }
+    if (!identity->password) return true;
+    void *library;
+    CFTypeRef record = copy_record(identity, &library);
+    bool (*change)(CFTypeRef, CFStringRef, CFStringRef, CFErrorRef *) = record ? dlsym(library, "ODRecordChangePassword") : NULL;
+    Boolean ok = change && change(record, NULL, identity->password, NULL);
+    if (record) CFRelease(record);
+    if (ok) {
+        CFRelease(identity->password);
+        identity->password = NULL;
+    } else if (error) {
+        *error = geteuid() ? identity_error(kCSIdentityPermissionErr, CFSTR("Only root can set a password"))
+                           : identity_error(kCSIdentityAuthorityNotAccessibleErr, CFSTR("The password could not be set"));
+    }
+    return ok;
+}
+
 Boolean
 CSIdentityCommit(CSIdentityRef identity, AuthorizationRef authorization, CFErrorRef *error)
 {
@@ -596,9 +667,7 @@ CSIdentityCommit(CSIdentityRef identity, AuthorizationRef authorization, CFError
         if (error) *error = identity_error(kCSIdentityUnknownAuthorityErr, CFSTR("Unknown identity authority"));
         return false;
     }
-    if (!identity->dirty) return true;
-    if (error) *error = identity_error(kCSIdentityAuthorityNotAccessibleErr, CFSTR("The local identity service is unavailable"));
-    return false;
+    return commit(identity, error);
 }
 
 Boolean
@@ -607,7 +676,7 @@ CSIdentityCommitAsynchronously(CSIdentityRef identity, const CSIdentityClientCon
 {
     (void)authorization;
     if (!is_identity(identity) || !clientContext || !clientContext->statusUpdated ||
-        clientContext->version != 0 || !identity->dirty || !identity->clientLockInitialized)
+        clientContext->version != 0 || (!identity->dirty && !identity->password) || !identity->clientLockInitialized)
         return false;
 
     pthread_mutex_lock(&identity->clientLock);
@@ -661,8 +730,8 @@ CSIdentityCommitAsynchronously(CSIdentityRef identity, const CSIdentityClientCon
         request->identity->committing = false;
         pthread_mutex_unlock(&request->identity->clientLock);
         if (deliver) {
-            CFErrorRef error = identity_error(kCSIdentityAuthorityNotAccessibleErr,
-                                              CFSTR("The local identity service is unavailable"));
+            CFErrorRef error = NULL;
+            commit(request->identity, &error);
             request->callback(request->identity, kCSIdentityCommitCompleted, error, request->info);
             if (error) CFRelease(error);
         }

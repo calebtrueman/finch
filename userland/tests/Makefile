@@ -2090,6 +2090,11 @@ $(OUT)/finch-internet-config-finch-test: internet-config-finch-test.m
 $(OUT)/finch-translation-test: translation-test.m
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -framework Carbon -framework Foundation -framework ImageIO -o $@ $<
 
+# Web Services Core, with a server of its own on the loopback (diff Apple's and Finch's).
+all: $(OUT)/finch-web-services-test
+$(OUT)/finch-web-services-test: web-services-test.m
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-unused-parameter -framework CoreServices -framework Foundation -o $@ $<
+
 # SearchKit: documents, terms, indexes, queries, summaries (diff Apple's and Finch's).
 all: $(OUT)/finch-searchkit-test
 $(OUT)/finch-searchkit-test: searchkit-test.m

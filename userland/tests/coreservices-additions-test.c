@@ -649,6 +649,15 @@ identity_services(void)
     printf("identity-commit-idle %d %d\n", idleCommit, CSIdentityIsCommitting(user));
     CSIdentityRemoveClient(user);
 
+    /* Never with somebody's real account: a wrong password is counted. */
+    CSIdentityRef nobody = CSIdentityCreate(kCFAllocatorDefault, kCSIdentityClassUser, CFSTR("Finch Nobody"),
+        CFSTR("finch-no-such-user"), kCSIdentityFlagNone, local);
+    printf("identity-password %d %d\n", nobody != NULL, nobody && CSIdentityAuthenticateUsingPassword(nobody, CFSTR("x")));
+    if (nobody) CFRelease(nobody);
+    CFStringRef definition = DCSCopyTextDefinition(NULL, CFSTR("zzqxkqj"), CFRangeMake(0, 7));
+    printf("dictionary-no-term %d\n", definition != NULL);
+    if (definition) CFRelease(definition);
+
     if (byReferenceResults) CFRelease(byReferenceResults);
     if (byReference) CFRelease(byReference);
     if (reference) CFRelease(reference);

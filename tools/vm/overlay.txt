@@ -593,6 +593,7 @@ build/userland/finch-file-operations-test /usr/local/bin/finch-file-operations-t
 build/userland/finch-searchkit-test /usr/local/bin/finch-searchkit-test
 build/userland/finch-internet-config-test /usr/local/bin/finch-internet-config-test
 build/userland/finch-translation-test /usr/local/bin/finch-translation-test
+build/userland/finch-web-services-test /usr/local/bin/finch-web-services-test
 build/userland/finch-components-test /usr/local/bin/finch-components-test
 build/userland/finch-iconref-test /usr/local/bin/finch-iconref-test
 build/userland/finch-carboncore-small-test /usr/local/bin/finch-carboncore-small-test

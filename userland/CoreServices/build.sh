@@ -104,7 +104,7 @@ EOF
 }
 
 build CarbonCore 1383.2.1 1 com.apple.CoreServices.CarbonCore 1333 1333 English -licucore
-build OSServices 1141.1 1 com.apple.CoreServices.OSServices 1141.1 1141.1 English "$(sub CarbonCore)" -framework SystemConfiguration
+build OSServices 1141.1 1 com.apple.CoreServices.OSServices 1141.1 1141.1 English "$(sub CarbonCore)" -framework SystemConfiguration -framework Foundation -framework CFNetwork -lobjc
 build FSEvents 1413.100.6 1 com.apple.CoreServices.FSEvents 1413.100.6 1413.100.6 English
 build Metadata 2418.4.13 1 com.apple.Metadata 26.4 2418.4.13.404 English "$(sub CarbonCore)" "$(sub FSEvents)" -framework Foundation -lobjc
 build LaunchServices 1141.1 1 com.apple.LaunchServices 1141.1 1141.1 en \
@@ -112,13 +112,14 @@ build LaunchServices 1141.1 1 com.apple.LaunchServices 1141.1 1141.1 en \
 # (HIToolbox links to it for its _FinchAE* calls, which the umbrella's SDK stub doesn't have)
 build AE 944 1 com.apple.AE 944 944 English "$(sub CarbonCore)" "$(sub LaunchServices)" -Wl,-allowable_client,HIToolbox
 build SearchKit 417.5 1 com.apple.SearchKit 1.4.2 1.4.2 en "$(sub LaunchServices)" -framework Foundation -lobjc
+build DictionaryServices 373 1 com.apple.DictionaryServices 1.2 373 English
 build SharedFileList 225 1 com.apple.coreservices.SharedFileList 225 225 English \
     "$(sub CarbonCore)" "$(sub LaunchServices)" -framework Foundation -lobjc
 
 log "CoreServices"
 # (as Apple's, it re-exports CFNetwork, which comes first: userland/CFNetwork/build.sh)
 [[ -f "${FWS}/CFNetwork.framework/CFNetwork" ]] || { echo "build CFNetwork first: userland/CFNetwork/build.sh" >&2; exit 1; }
-SUBS=(FSEvents CarbonCore Metadata OSServices SearchKit AE LaunchServices SharedFileList)
+SUBS=(FSEvents CarbonCore Metadata OSServices SearchKit AE LaunchServices SharedFileList DictionaryServices)
 echo 'const double CoreServicesVersionNumber = 1226.0;' > "${OBJ}/version.c"
 "${CC}" -arch arm64e -mmacosx-version-min=26.0 -isysroot "${SDKROOT}" -dynamiclib \
     -install_name /System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices \

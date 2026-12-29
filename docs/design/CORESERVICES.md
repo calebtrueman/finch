@@ -25,7 +25,8 @@ frameworks into the image.
 ## Current limits
 
 User activities keep local state; they do not reach Handoff, Spotlight or Siri. Metadata queries go through the
-files themselves, as there is no index ("Metadata queries" below). DictionaryServices is not implemented.
+files themselves, as there is no index ("Metadata queries" below). DictionaryServices finds no term, as
+Finch has no dictionaries. Keychain Core (41 functions, the keychain before Security's) is left out.
 Some private CoreServices helpers remain.
 
 ## Metadata queries
@@ -155,9 +156,8 @@ It also adds collection saving, date and time conversion, Pascal string helpers,
 Unicode conversion, character properties, thread and timer helpers, and
 pthread-backed Multiprocessing calls. The OSServices additions read local POSIX
 users and groups through `CSIdentity`; they report the authority error for
-changes because Finch has no writable identity database. The old password-set
-and password-check exports stay absent because there is no password service to
-handle them.
+changes because Finch has no writable identity database. A password is the
+exception: it is checked, and set by root, through Open Directory.
 
 The host comparison suite covers the new file, folder, collection, text,
 time, thread, locale, Multiprocessing, timer and identity behavior against
@@ -298,3 +298,20 @@ changed; macOS ignores what `ICBegin` allowed, and so does Finch.
 encodings of plain text, and from pictures to what ImageIO writes, which are fewer types
 in Finch. Text for the old Mac encoding is whole, with "?" for what it lacks; macOS 26
 stops at the first character beyond ASCII.
+
+## Web Services Core
+
+`OSServices/WebServices.m` calls methods with XML-RPC and SOAP 1.1 over CFNetwork's HTTP
+stream. The documents are macOS's to the byte, with its limits: integers have 32 bits, and
+XML-RPC's fractions six digits. `web-services-test` compares them, and calls a server that it
+runs on the loopback. Finch is right on purpose where macOS 26 isn't:
+
+- A space beside an entity in a reply stays; macOS drops it (`a &amp; b` is read as `a &b`).
+- Characters beyond the BMP are written as one reference, not as two halves of a pair, and
+  control characters that XML can't have are left out.
+- A fraction of a second in a date is read; macOS takes it for a time zone.
+- `WSMethodInvocationCreateFromSerialization` works (macOS makes nothing of its own
+  serialization), functions for reading a type are called (macOS never called them in the
+  test), and an invocation can be used again (macOS crashes).
+- The text of a SOAP fault is escaped, and `Host` has the port when it isn't the usual one.
+- After a redirect to another server, `Authorization` and `Cookie` headers aren't sent on.
