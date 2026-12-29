@@ -313,7 +313,7 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 
 | Component | From | What it does today |
 |---|---|---|
-| WebKit, WebCore, WebKitLegacy and WebKit's services | Apple's source, tag WebKit-7624.1.16.11.4, three small patches | `WKWebView` in sandboxed processes (so far for the root user only), `WebView` in the app; no WebGL, WebGPU or WebRTC ([design](design/WEBKIT.md)) |
+| WebKit, WebCore, WebKitLegacy and WebKit's services | Apple's source, tag WebKit-7624.1.16.11.4, three small patches | `WKWebView` in sandboxed processes, `WebView` in the app; no WebGL, WebGPU or WebRTC ([design](design/WEBKIT.md)) |
 | JavaScriptCore | Apple's source, same tag | All its compilers, and WebAssembly |
 | Accelerate | Finch, LAPACK from OpenBLAS | vDSP, vMisc, vImage, BLAS, LAPACK, sparse solvers, BNNS without its model compiler ([design](design/ACCELERATE.md)) |
 | CoreML, Vision | Finch, coremltools' format | Runs models on the CPU; image requests that need no model of Apple's ([CoreML](design/COREML.md), [Vision](design/VISION.md)) |
@@ -359,6 +359,7 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 | finch-init, launchctl | Finch | Process 1; starts and keeps services as launchd does ([design](design/SERVICES.md)) |
 | logd, firehose, syslog | Finch; Apple's source | The system log ([design](design/LOGD.md)) |
 | securityd, trustd, authd, securityagent, security-tool | Finch | Keychains, certificates judged for sandboxed processes, privileges and their dialogs |
+| dirhelper | Finch | Makes each user's own folders for temporary files and caches; doesn't clear old files yet |
 | audiod | Finch | The audio server; its one output needs no hardware ([design](design/AUDIO.md)) |
 | pboard, pbcopy, distnoted, appleeventsd, openandsavepanel, usernotificationcenter | Finch | Pasteboard, notifications, Apple events, file panels, alerts |
 | update, finch-setup, data-volume, provenance | Finch | Signed updates, the first user, the data disk, the record of sources ([design](design/RELEASE.md)) |

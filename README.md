@@ -33,8 +33,8 @@ haven't been started. As of 2026-12-28:
 - **Some Mac apps run unmodified.** 19 of the 65 that come with macOS have all they need and
   start, among them TextEdit, Calculator, Terminal and Grapher; 10 pass scripted tasks
   ([which](docs/APPS.md)).
-- **Pages show in WebKit**, built from Apple's source, so far from local servers and for the
-  root user only.
+- **Pages show in WebKit**, built from Apple's source, in sandboxed processes and for every
+  user, so far from local servers.
 
 **Being worked on:** the missing frameworks, ordinary web sites, Electron apps.
 **After that:** drivers for the M4 and an installer that needs no macOS. The
