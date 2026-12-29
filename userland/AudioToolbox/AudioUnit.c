@@ -2,6 +2,7 @@
 /* The audio units and the calls on them; the output units' work with devices is in
    AudioOutputUnit.c, and the effect, time and instrument units' processing in AudioUnitEffects.c. */
 #include <AudioToolbox/AudioToolbox.h>
+#include "AudioComponents.h"
 #include "AudioOutputUnit.h"
 #include "AudioUnitEffects.h"
 #include <dispatch/dispatch.h>
@@ -77,6 +78,8 @@ static struct ComponentRecord *components;
 static size_t component_count;
 static pthread_once_t components_once = PTHREAD_ONCE_INIT;
 
+static AudioComponent register_component(const AudioComponentDescription *, CFStringRef, UInt32, AudioComponentFactoryFunction);
+
 static void
 make_components(void)
 {
@@ -92,6 +95,7 @@ make_components(void)
     }
     components = all;
     component_count = base + _FinchEffectTableCount;
+    _FinchRegisterCodecComponents(register_component);
 }
 
 static size_t
@@ -208,8 +212,15 @@ plugin_instance(void *handle)
     return p;
 }
 
-AudioComponent
-AudioComponentRegister(const AudioComponentDescription *inDesc, CFStringRef inName, UInt32 inVersion,
+AudioComponentPlugInInterface *
+_FinchComponentInterface(AudioComponentInstance instance)
+{
+    struct PlugInInstance *p = plugin_instance(instance);
+    return p ? p->interface : NULL;
+}
+
+static AudioComponent
+register_component(const AudioComponentDescription *inDesc, CFStringRef inName, UInt32 inVersion,
     AudioComponentFactoryFunction inFactory)
 {
     AudioComponent none = NULL; /* (declared never to be) */
@@ -225,6 +236,14 @@ AudioComponentRegister(const AudioComponentDescription *inDesc, CFStringRef inNa
     *last = r;
     pthread_mutex_unlock(&registered_lock);
     return (AudioComponent)(void *)r;
+}
+
+AudioComponent
+AudioComponentRegister(const AudioComponentDescription *inDesc, CFStringRef inName, UInt32 inVersion,
+    AudioComponentFactoryFunction inFactory)
+{
+    all_components(); /* (the system's own come first) */
+    return register_component(inDesc, inName, inVersion, inFactory);
 }
 
 /* In a call on a unit: if it's a registered component's, answers with its function for the selector. */

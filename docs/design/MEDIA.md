@@ -412,6 +412,12 @@ first packet.
 
 Different on purpose, as macOS falls short of the files:
 
+The Opus and Vorbis decoders are also audio components (`AudioCodecComponents.c`, 2026-12-28): 'adec' made by 'appl', as web
+engines look for them, fed with the `AudioCodec` calls, which reach a codec a program registers itself too. One packet goes in
+and all its sound comes out, as on macOS (`audio-decoder-component-test`). Where macOS loses the packet it holds (another is
+offered, or there is too little room), Finch keeps it. Opus takes one or two channels, macOS's four too. The other decoders and
+the encoders of macOS aren't components in Finch yet; `AudioConverter` has those the table lists.
+
 - macOS leaves out the first 128 frames that count of a Vorbis file, and its seeks land some 900 frames off.
 - Of FLAC in Ogg whose header gives no length macOS reads the first page only; Finch reads it all.
 - A file that ends in the middle of a page has no sound on macOS; here it has the packets that are whole.

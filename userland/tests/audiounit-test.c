@@ -222,8 +222,8 @@ static void
 components(void)
 {
     AudioComponentDescription all = {0};
-    /* (the five below, and the eighteen effect, time and instrument units) */
-    if (AudioComponentCount(&all) != 23) {
+    /* (the five below, and the eighteen effect, time and instrument units, and two decoders) */
+    if (AudioComponentCount(&all) != 25) {
         fprintf(stderr, "component count did not include the Finch units\n");
         exit(1);
     }

@@ -1,0 +1,508 @@
+-- Opus
+count 1, "Opus Decoder" version 10000 flags 2
+before it starts
+    append 23: !stt, took 23 in 1, holds 0
+    0 0
+  lnam size 8 writable 0
+    0 8 Opus Decoder
+  lfor size 8 writable 0
+    0 8 Opus
+  ifm# lists
+    0 2800 0 40bf4000 6f707573 0 0 14 0 1 0 0 0 40bf4000 6f707573 0 0 28 0 1 0 0 0 40bf4000 6f707573 0 0 50 0 1 0 0 0 40bf4000 6f707573 0 0 a0 0 1 0 0 0 40bf4000 6f707573 0 0 140 0 1 0 0 0 40bf4000 6f707573 0 0 1e0 0 1 0 0 0 40bf4000 6f707573 0 0 0 0 1 0 0 0 40c77000 6f707573 0 0 1e 0 1 0 0 0 40c77000 6f707573 0 0 3c 0 1 0 0 0 40c77000 6f707573 0 0 78 0 1 0 0
+  ofm# lists
+    0 400 0 40bf4000 6c70636d 9 4 1 4 1 20 0 0 40c77000 6c70636d 9 4 1 4 1 20 0 0 40cf4000 6c70636d 9 4 1 4 1 20 0 0 40d77000 6c70636d 9 4 1 4 1 20 0 0 40e77000 6c70636d 9 4 1 4 1 20 0 0 40bf4000 6c70636d 9 8 1 8 2 20 0 0 40c77000 6c70636d 9 8 1 8 2 20 0 0 40cf4000 6c70636d 9 8 1 8 2 20 0 0 40d77000 6c70636d 9 8 1 8 2 20 0 0 40e77000 6c70636d 9 8 1 8 2 20 0
+  aisr who?
+  aosr who?
+  abrt who?
+  mnip size 4 writable 0
+    0 4 1
+  mnop size 4 writable 0
+    0 4 1
+  cmnc channels
+    0 8 1 2
+  lmrc size 4 writable 0
+    0 4 0
+  aicl channels
+    0 8 640001 650002
+  aocl channels
+    0 8 640001 650002
+  if4o lists
+    0 2800 0 40bf4000 6f707573 0 0 14 0 1 0 0 0 40bf4000 6f707573 0 0 28 0 1 0 0 0 40bf4000 6f707573 0 0 50 0 1 0 0 0 40bf4000 6f707573 0 0 a0 0 1 0 0 0 40bf4000 6f707573 0 0 140 0 1 0 0 0 40bf4000 6f707573 0 0 1e0 0 1 0 0 0 40bf4000 6f707573 0 0 0 0 1 0 0 0 40c77000 6f707573 0 0 1e 0 1 0 0 0 40c77000 6f707573 0 0 3c 0 1 0 0 0 40c77000 6f707573 0 0 78 0 1 0 0
+  of4i lists
+    !dat 400
+  acfi size 56 writable 0
+    0 56 0 40bf4000 6f707573 0 0 14 0 1 0 0 0 0 0 0
+  tbuf size 4 writable 0
+    0 4 bc0
+  pakf size 4 writable 0
+    0 4 14
+  vpk? size 4 writable 0
+    0 4 1
+  dpk? who?
+  pakb size 4 writable 0
+    0 4 bc0
+  pakl who?
+  ifmt size 40 writable 1
+    0 40 0 40bf4000 6f707573 0 0 14 0 1 0 0
+  ofmt size 40 writable 1
+    0 40 0 40bf4000 6c70636d 9 4 1 4 1 20 0
+  kuki size 28 writable 1
+    !stt 28
+  ubuf size 4 writable 0
+    0 4 0
+  init size 4 writable 0
+    0 4 0
+  brat who?
+  cisr size 8 writable 1
+    0 8 0 40bf4000
+  cosr size 8 writable 0
+    0 8 0 40bf4000
+  srcq who?
+  brta who?
+  pad0 who?
+  prmm size 4 writable 0
+    0 4 2
+  prim size 8 writable 1
+    0 8 0 0
+  icl  size 32 writable 1
+    0 32 640001 0 0 0 0 0 0 0
+  ocl  size 32 writable 0
+    0 32 640001 0 0 0 0 0 0 0
+  acs  who?
+  acbf who?
+  vbrq who?
+  dmod who?
+  mdrc who?
+  pakd size 4 writable 0
+    0 4 0
+  zzzz who?
+starts 0
+    {48000 opus 0 0 0 0 1 0} -> {48000 lpcm 9 4 1 4 1 32} of 5760 frames
+again !stt
+  lnam size 8 writable 0
+    0 8 Opus Decoder
+  lfor size 8 writable 0
+    0 8 Opus
+  ifm# lists
+    0 2800 0 40bf4000 6f707573 0 0 14 0 1 0 0 0 40bf4000 6f707573 0 0 28 0 1 0 0 0 40bf4000 6f707573 0 0 50 0 1 0 0 0 40bf4000 6f707573 0 0 a0 0 1 0 0 0 40bf4000 6f707573 0 0 140 0 1 0 0 0 40bf4000 6f707573 0 0 1e0 0 1 0 0 0 40bf4000 6f707573 0 0 0 0 1 0 0 0 40c77000 6f707573 0 0 1e 0 1 0 0 0 40c77000 6f707573 0 0 3c 0 1 0 0 0 40c77000 6f707573 0 0 78 0 1 0 0
+  ofm# lists
+    0 400 0 40bf4000 6c70636d 9 4 1 4 1 20 0 0 40c77000 6c70636d 9 4 1 4 1 20 0 0 40cf4000 6c70636d 9 4 1 4 1 20 0 0 40d77000 6c70636d 9 4 1 4 1 20 0 0 40e77000 6c70636d 9 4 1 4 1 20 0 0 40bf4000 6c70636d 9 8 1 8 2 20 0 0 40c77000 6c70636d 9 8 1 8 2 20 0 0 40cf4000 6c70636d 9 8 1 8 2 20 0 0 40d77000 6c70636d 9 8 1 8 2 20 0 0 40e77000 6c70636d 9 8 1 8 2 20 0
+  aisr who?
+  aosr who?
+  abrt who?
+  mnip size 4 writable 0
+    0 4 1
+  mnop size 4 writable 0
+    0 4 1
+  cmnc channels
+    0 8 1 2
+  lmrc size 4 writable 0
+    0 4 0
+  aicl channels
+    0 8 640001 650002
+  aocl channels
+    0 8 640001 650002
+  if4o lists
+    0 2800 0 40bf4000 6f707573 0 0 14 0 1 0 0 0 40bf4000 6f707573 0 0 28 0 1 0 0 0 40bf4000 6f707573 0 0 50 0 1 0 0 0 40bf4000 6f707573 0 0 a0 0 1 0 0 0 40bf4000 6f707573 0 0 140 0 1 0 0 0 40bf4000 6f707573 0 0 1e0 0 1 0 0 0 40bf4000 6f707573 0 0 0 0 1 0 0 0 40c77000 6f707573 0 0 1e 0 1 0 0 0 40c77000 6f707573 0 0 3c 0 1 0 0 0 40c77000 6f707573 0 0 78 0 1 0 0
+  of4i lists
+    !dat 400
+  acfi size 56 writable 0
+    0 56 0 40bf4000 6f707573 0 0 14 0 1 0 0 0 0 0 0
+  tbuf size 4 writable 0
+    0 4 bc0
+  pakf size 4 writable 0
+    0 4 1680
+  vpk? size 4 writable 0
+    0 4 1
+  dpk? who?
+  pakb size 4 writable 0
+    0 4 bc0
+  pakl who?
+  ifmt size 40 writable 1
+    0 40 0 40e77000 6f707573 0 0 0 0 1 0 0
+  ofmt size 40 writable 1
+    0 40 0 40e77000 6c70636d 9 4 1 4 1 20 0
+  kuki size 19 writable 1
+    0 19 7375704f 64616548 1380101 bb80
+  ubuf size 4 writable 0
+    0 4 0
+  init size 4 writable 0
+    0 4 1
+  brat who?
+  cisr size 8 writable 1
+    0 8 0 40e77000
+  cosr size 8 writable 0
+    0 8 0 40e77000
+  srcq who?
+  brta who?
+  pad0 who?
+  prmm size 4 writable 0
+    0 4 2
+  prim size 8 writable 1
+    0 8 0 0
+  icl  size 32 writable 1
+    0 32 640001 0 0 0 0 0 0 0
+  ocl  size 32 writable 0
+    0 32 640001 0 0 0 0 0 0 0
+  acs  who?
+  acbf who?
+  vbrq who?
+  dmod who?
+  mdrc who?
+  pakd size 4 writable 0
+    0 4 0
+  zzzz who?
+    produce: 0, 0 bytes, 0 frames, status 4, sum 0.00, holds 0
+    append 23: 0, took 0 in 0, holds 0
+    append 23: 0, took 23 in 1, holds 23
+    produce: 0, 2592 bytes, 648 frames, status 2, sum 38.97, holds 0
+    append 22: 0, took 22 in 1, holds 22
+    produce: 0, 3840 bytes, 960 frames, status 2, sum 72.46, holds 0
+    append 17: 0, took 17 in 1, holds 17
+    produce: 0, 3840 bytes, 960 frames, status 2, sum 75.33, holds 0
+    append 18: 0, took 18 in 1, holds 18
+    produce: 0, 3840 bytes, 960 frames, status 2, sum 75.54, holds 0
+    append 18: 0, took 18 in 1, holds 18
+    produce: 0, 3840 bytes, 960 frames, status 2, sum 76.45, holds 0
+    append 20: 0, took 20 in 1, holds 20
+    produce: 0, 3840 bytes, 960 frames, status 2, sum 78.44, holds 0
+    append 18: 0, took 18 in 1, holds 18
+    produce: 0, 3840 bytes, 960 frames, status 2, sum 74.16, holds 0
+    append 20: 0, took 20 in 1, holds 20
+    produce: 0, 3840 bytes, 960 frames, status 2, sum 74.59, holds 0
+reset 0
+    append 23: 0, took 23 in 1, holds 23
+    produce: 0, 3840 bytes, 960 frames, status 2, sum 39.60, holds 0
+    append 22: 0, took 22 in 1, holds 22
+    produce: 0, 3840 bytes, 960 frames, status 2, sum 72.46, holds 0
+    append 17: 0, took 17 in 1, holds 17
+    produce: 0, 3840 bytes, 960 frames, status 2, sum 75.33, holds 0
+    append 40: 0, took 40 in 1, holds 40
+    produce: -50, 0 bytes, 0 frames, status 1, sum 0.00, holds 0
+    append 18: 0, took 18 in 1, holds 18
+    produce: 0, 3840 bytes, 960 frames, status 2, sum 75.54, holds 0
+    append 5000: !buf, took 5000 in 1, holds 0
+nothing at all nope
+buffer lists -4
+ends 0
+    {48000 opus 0 0 0 0 1 0} -> {48000 lpcm 9 4 1 4 1 32} of 5760 frames
+set, not started
+  in 0
+  in, PCM !dat
+  in, short !siz
+  out 0
+  out, coded !dat
+  cookie 0
+  cookie, junk !siz
+  rate 0
+  out rate nope
+  frames nope
+  unknown who?
+    {16000 opus 0 0 0 0 1 0} -> {16000 lpcm 9 4 1 4 1 32} of 5760 frames
+  short !siz 39, long !siz 80, part of a list 0 80
+  out for in 0 40
+set, started
+  in !stt
+  in, PCM !stt
+  in, short !stt
+  out !stt
+  out, coded !stt
+  cookie !stt
+  cookie, junk !stt
+  rate !stt
+  out rate !stt
+  frames !stt
+  unknown !stt
+    {48000 opus 0 0 0 0 1 0} -> {48000 lpcm 9 4 1 4 1 32} of 5760 frames
+  short !siz 39, long !siz 80, part of a list 0 80
+  out for in 0 40
+formats alone
+  as it is 0
+  two channels 0
+  no channels !dat
+  nine !dat
+  44100 !dat
+  rate 0 !dat
+  960 frames 0
+  1024 frames !dat
+  123 frames !dat
+  PCM !dat
+  out the same: set 0, start 0
+  out 16 bits: set !dat, start !dat
+  out stereo: set 0, start !dat
+  out 24000: set 0, start !dat
+  nothing 0
+    {8000 opus 0 0 20 0 1 0} -> {8000 lpcm 9 4 1 4 1 32} of 20 frames
+    append 23: 0, took 23 in 1, holds 23
+    produce: 0, 3360 bytes, 840 frames, status 2, sum 39.44, holds 0
+cookies
+  Apple's 0
+    {24000 opus 0 0 480 0 2 0} -> {24000 lpcm 9 8 1 8 2 32} of 480 frames
+  OpusHead, 44100 0
+    {48000 opus 0 0 0 0 1 0} -> {48000 lpcm 9 4 1 4 1 32} of 5760 frames
+    append 23: 0, took 23 in 1, holds 23
+    produce: 0, 2592 bytes, 648 frames, status 2, sum 38.97, holds 0
+  OpusHead, 16000 0
+    {48000 opus 0 0 0 0 1 0} -> {48000 lpcm 9 4 1 4 1 32} of 5760 frames
+    append 23: 0, took 23 in 1, holds 23
+    produce: 0, 2592 bytes, 648 frames, status 2, sum 38.97, holds 0
+  OpusHead, 48000 0
+    {48000 opus 0 0 0 0 2 0} -> {48000 lpcm 9 8 1 8 2 32} of 5760 frames
+    append 23: 0, took 23 in 1, holds 23
+    produce: 0, 5184 bytes, 648 frames, status 2, sum 77.94, holds 0
+Finch keeps what it holds
+    append 23: 0, took 23 in 1, holds 23
+    produce: 0, 2592 bytes, 648 frames, status 2, sum 38.97, holds 0
+    append 22: 0, took 22 in 1, holds 22
+    append 17: 0, took 0 in 0, holds 22
+    produce: !buf, 400 bytes, 100 frames, status 1, sum 0.00, holds 22
+    produce: 0, 3840 bytes, 960 frames, status 2, sum 72.46, holds 0
+-- Vorbis
+count 1, "Vorbis Decoder" version 10000 flags 2
+before it starts
+    append 50: !stt, took 50 in 1, holds 0
+    0 0
+  lnam size 8 writable 0
+    0 8 Vorbis Decoder
+  lfor size 8 writable 0
+    0 8 Vorbis Decoder
+  ifm# size 2560 writable 0
+    0 2560 0 0 766f7262 0 0 0 0 1 0 0 0 0 766f7262 0 0 40 0 1 0 0 0 0 766f7262 0 0 80 0 1 0 0 0 0 766f7262 0 0 100 0 1 0 0 0 0 766f7262 0 0 200 0 1 0 0 0 0 766f7262 0 0 400 0 1 0 0 0 0 766f7262 0 0 800 0 1 0 0 0 0 766f7262 0 0 1000 0 1 0 0 0 0 766f7262 0 0 0 0 2 0 0 0 0 766f7262 0 0 40 0 2 0 0
+  ofm# size 320 writable 0
+    0 320 0 0 6c70636d 9 4 1 4 1 20 0 0 0 6c70636d 9 8 1 8 2 20 0 0 0 6c70636d 9 c 1 c 3 20 0 0 0 6c70636d 9 10 1 10 4 20 0 0 0 6c70636d 9 14 1 14 5 20 0 0 0 6c70636d 9 18 1 18 6 20 0 0 0 6c70636d 9 1c 1 1c 7 20 0 0 0 6c70636d 9 20 1 20 8 20 0
+  aisr who?
+  aosr who?
+  abrt who?
+  mnip size 4 writable 0
+    0 4 1
+  mnop size 4 writable 0
+    0 4 1
+  cmnc size 32 writable 0
+    0 32 1 2 3 4 5 6 7 8
+  lmrc size 4 writable 0
+    0 4 0
+  aicl size 32 writable 0
+    0 32 640001 650002 960003 b90004 d40005 d50006 d60007 d70008
+  aocl size 32 writable 0
+    0 32 640001 650002 960003 b90004 d40005 d50006 d60007 d70008
+  if4o size 2560 writable 0
+    0 2560 0 0 766f7262 0 0 0 0 1 0 0 0 0 766f7262 0 0 40 0 1 0 0 0 0 766f7262 0 0 80 0 1 0 0 0 0 766f7262 0 0 100 0 1 0 0 0 0 766f7262 0 0 200 0 1 0 0 0 0 766f7262 0 0 400 0 1 0 0 0 0 766f7262 0 0 800 0 1 0 0 0 0 766f7262 0 0 1000 0 1 0 0 0 0 766f7262 0 0 0 0 2 0 0 0 0 766f7262 0 0 40 0 2 0 0
+  of4i size 320 writable 0
+    !dat 320
+  acfi size 56 writable 0
+    !dat 56
+  tbuf size 4 writable 0
+    0 4 1000
+  pakf size 4 writable 0
+    0 4 2000
+  vpk? size 4 writable 0
+    0 4 1
+  dpk? who?
+  pakb size 4 writable 0
+    0 4 1000
+  pakl who?
+  ifmt size 40 writable 1
+    0 40 0 0 766f7262 0 0 0 0 1 0 0
+  ofmt size 40 writable 1
+    0 40 0 0 6c70636d 9 4 1 4 1 20 0
+  kuki size 0 writable 1
+    0 0
+  ubuf size 4 writable 0
+    0 4 0
+  init size 4 writable 0
+    0 4 0
+  brat who?
+  cisr size 8 writable 1
+    0 8 0 0
+  cosr size 8 writable 1
+    0 8 0 0
+  srcq who?
+  brta who?
+  pad0 who?
+  prmm size 4 writable 0
+    0 4 2
+  prim size 8 writable 1
+    0 8 0 0
+  icl  size 32 writable 0
+    0 32 640001 0 0 0 0 0 0 0
+  ocl  size 32 writable 0
+    0 32 640001 0 0 0 0 0 0 0
+  acs  who?
+  acbf who?
+  vbrq who?
+  dmod who?
+  mdrc who?
+  pakd size 4 writable 0
+    0 4 0
+  zzzz who?
+starts 0
+    {8000 vorb 0 0 0 0 1 0} -> {8000 lpcm 9 4 1 4 1 32} of 8192 frames
+again !stt
+  lnam size 8 writable 0
+    0 8 Vorbis Decoder
+  lfor size 8 writable 0
+    0 8 Vorbis Decoder
+  ifm# size 2560 writable 0
+    0 2560 0 0 766f7262 0 0 0 0 1 0 0 0 0 766f7262 0 0 40 0 1 0 0 0 0 766f7262 0 0 80 0 1 0 0 0 0 766f7262 0 0 100 0 1 0 0 0 0 766f7262 0 0 200 0 1 0 0 0 0 766f7262 0 0 400 0 1 0 0 0 0 766f7262 0 0 800 0 1 0 0 0 0 766f7262 0 0 1000 0 1 0 0 0 0 766f7262 0 0 0 0 2 0 0 0 0 766f7262 0 0 40 0 2 0 0
+  ofm# size 320 writable 0
+    0 320 0 0 6c70636d 9 4 1 4 1 20 0 0 0 6c70636d 9 8 1 8 2 20 0 0 0 6c70636d 9 c 1 c 3 20 0 0 0 6c70636d 9 10 1 10 4 20 0 0 0 6c70636d 9 14 1 14 5 20 0 0 0 6c70636d 9 18 1 18 6 20 0 0 0 6c70636d 9 1c 1 1c 7 20 0 0 0 6c70636d 9 20 1 20 8 20 0
+  aisr who?
+  aosr who?
+  abrt who?
+  mnip size 4 writable 0
+    0 4 1
+  mnop size 4 writable 0
+    0 4 1
+  cmnc size 32 writable 0
+    0 32 1 2 3 4 5 6 7 8
+  lmrc size 4 writable 0
+    0 4 0
+  aicl size 32 writable 0
+    0 32 640001 650002 960003 b90004 d40005 d50006 d60007 d70008
+  aocl size 32 writable 0
+    0 32 640001 650002 960003 b90004 d40005 d50006 d60007 d70008
+  if4o size 2560 writable 0
+    0 2560 0 0 766f7262 0 0 0 0 1 0 0 0 0 766f7262 0 0 40 0 1 0 0 0 0 766f7262 0 0 80 0 1 0 0 0 0 766f7262 0 0 100 0 1 0 0 0 0 766f7262 0 0 200 0 1 0 0 0 0 766f7262 0 0 400 0 1 0 0 0 0 766f7262 0 0 800 0 1 0 0 0 0 766f7262 0 0 1000 0 1 0 0 0 0 766f7262 0 0 0 0 2 0 0 0 0 766f7262 0 0 40 0 2 0 0
+  of4i size 320 writable 0
+    !dat 320
+  acfi size 56 writable 0
+    !dat 56
+  tbuf size 4 writable 0
+    0 4 1000
+  pakf size 4 writable 0
+    0 4 2000
+  vpk? size 4 writable 0
+    0 4 1
+  dpk? who?
+  pakb size 4 writable 0
+    0 4 1000
+  pakl who?
+  ifmt size 40 writable 1
+    0 40 0 40bf4000 766f7262 0 0 0 0 1 0 0
+  ofmt size 40 writable 1
+    0 40 0 40bf4000 6c70636d 9 4 1 4 1 20 0
+  kuki size 2577 writable 1
+    0 2577 1441e02 62726f76 7369 40010000 1f b0000000 36 99000000 6f760301 73696272 34 68706958 67724f2e 62696c20 62726f56 49207369 32303220 30373030 52282034 63756465 20676e69 69766e45 6d6e6f72 29746e65 0 6f760501 73696272 56434212 1000001 14520c00 53192521 9508634a 5295252 5b50631d d4631d47 64214639 49885310 4f7ba519 4a58952a 585211c8 531d4529 9549534c 45299652 5314631d d6532148 73a16531 49864b14 4d6c2509 4b1674ae 966399e8 631d4631 9d4a5ace 4531d663 5252631d 1873a149 6425663a c5463a14 307c62e8 42a2953a dec7be28 852de952 bd8a5b8a eb531ad7 4b18842d 6108c169 d5b5ed73 c56a4adc 318c6318 53e2c5c6 90d08228 1000055 4400000 56434201 a0001 c50c200 d0805145 40005590 800006 14714514 471c71c7 2cb2492 1564342 4000 28000002 9228e18e 64924923 59659659 9679a696 2faab9a8 eb2eaefb baeaedae ac86840e c80004 21861800 cc49de87 49905390 cc552926 f5a10839 14e5390e c652d264
+  ubuf size 4 writable 0
+    0 4 0
+  init size 4 writable 0
+    0 4 1
+  brat who?
+  cisr size 8 writable 1
+    0 8 0 40bf4000
+  cosr size 8 writable 1
+    0 8 0 40bf4000
+  srcq who?
+  brta who?
+  pad0 who?
+  prmm size 4 writable 0
+    0 4 2
+  prim size 8 writable 1
+    0 8 0 0
+  icl  size 32 writable 0
+    0 32 640001 0 0 0 0 0 0 0
+  ocl  size 32 writable 0
+    0 32 640001 0 0 0 0 0 0 0
+  acs  who?
+  acbf who?
+  vbrq who?
+  dmod who?
+  mdrc who?
+  pakd size 4 writable 0
+    0 4 0
+  zzzz who?
+    produce: 0, 0 bytes, 0 frames, status 4, sum 0.00, holds 0
+    append 50: 0, took 0 in 0, holds 0
+    append 50: 0, took 50 in 1, holds 50
+    produce: 0, 0 bytes, 0 frames, status 4, sum 0.00, holds 0
+    append 16: 0, took 16 in 1, holds 16
+    produce: 0, 1024 bytes, 256 frames, status 2, sum 3.19, holds 0
+    append 16: 0, took 16 in 1, holds 16
+    produce: 0, 1024 bytes, 256 frames, status 2, sum 3.29, holds 0
+    append 59: 0, took 59 in 1, holds 59
+    produce: 0, 1024 bytes, 256 frames, status 2, sum 3.22, holds 0
+    append 69: 0, took 69 in 1, holds 69
+    produce: 0, 1024 bytes, 256 frames, status 2, sum 9.47, holds 0
+    append 16: 0, took 16 in 1, holds 16
+    produce: 0, 1024 bytes, 256 frames, status 2, sum 66.15, holds 0
+    append 16: 0, took 16 in 1, holds 16
+    produce: 0, 1024 bytes, 256 frames, status 2, sum 65.65, holds 0
+    append 27: 0, took 27 in 1, holds 27
+    produce: 0, 1024 bytes, 256 frames, status 2, sum 64.41, holds 0
+reset 0
+    append 50: 0, took 50 in 1, holds 50
+    produce: 0, 0 bytes, 0 frames, status 4, sum 0.00, holds 0
+    append 16: 0, took 16 in 1, holds 16
+    produce: 0, 1024 bytes, 256 frames, status 2, sum 3.19, holds 0
+    append 16: 0, took 16 in 1, holds 16
+    produce: 0, 1024 bytes, 256 frames, status 2, sum 3.29, holds 0
+    append 40: 0, took 40 in 1, holds 40
+    produce: -50, 0 bytes, 0 frames, status 1, sum 0.00, holds 0
+    append 59: 0, took 59 in 1, holds 59
+    produce: 0, 1024 bytes, 256 frames, status 2, sum 3.22, holds 0
+    append 5000: !buf, took 5000 in 1, holds 0
+nothing at all nope
+buffer lists -4
+ends 0
+    {8000 vorb 0 0 0 0 1 0} -> {8000 lpcm 9 4 1 4 1 32} of 8192 frames
+set, not started
+  in 0
+  in, PCM !dat
+  in, short !siz
+  out 0
+  out, coded !dat
+  cookie 0
+  cookie, junk !dat
+  rate 0
+  out rate nope
+  frames nope
+  unknown who?
+    {16000 vorb 0 0 0 0 1 0} -> {16000 lpcm 9 4 1 4 1 32} of 8192 frames
+  short !siz 39, long !siz 80, part of a list 0 80
+  out for in 0 40
+set, started
+  in !stt
+  in, PCM !stt
+  in, short !stt
+  out !stt
+  out, coded !stt
+  cookie !stt
+  cookie, junk !stt
+  rate !stt
+  out rate !stt
+  frames !stt
+  unknown !stt
+    {8000 vorb 0 0 0 0 1 0} -> {8000 lpcm 9 4 1 4 1 32} of 8192 frames
+  short !siz 39, long !siz 80, part of a list 0 80
+  out for in 0 40
+formats alone
+  as it is 0
+  two channels 0
+  no channels !dat
+  nine !dat
+  44100 0
+  rate 0 0
+  960 frames !dat
+  1024 frames 0
+  123 frames !dat
+  PCM !dat
+  out the same: set 0, start 0
+  out 16 bits: set !dat, start !dat
+  out stereo: set 0, start !dat
+  out 24000: set 0, start !dat
+  nothing 0
+    {0 vorb 0 0 0 0 1 0} -> {0 lpcm 9 4 1 4 1 32} of 8192 frames
+    append 50: 0, took 50 in 1, holds 50
+Finch keeps what it holds
+    append 50: 0, took 50 in 1, holds 50
+    produce: 0, 0 bytes, 0 frames, status 4, sum 0.00, holds 0
+    append 16: 0, took 16 in 1, holds 16
+    append 16: 0, took 0 in 0, holds 16
+    produce: !buf, 400 bytes, 100 frames, status 1, sum 0.00, holds 16
+    produce: 0, 1024 bytes, 256 frames, status 2, sum 3.19, holds 0
+-- a program's own
+new 0
+  initialize 8000 0, cookie of 3
+0
+pakg, -7, -4
+  closed
