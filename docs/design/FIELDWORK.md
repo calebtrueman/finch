@@ -337,8 +337,13 @@ name and its control.
 - **A pane keeps nothing.** It shows what the service that owns a setting says, asks that service for the
   change, and shows changes made elsewhere. What nothing in Finch acts on has no control: there's no switch
   that does nothing.
-- A change is made when its control is used. There's no button to save.
-- The keyboard reaches every control here, whatever is set for other apps. The panes are Command-1 and on.
+- A change is made when its control is used, with no button to save. Network is the exception: an address, a mask and
+  a router are only right together, and an administrator is asked once for all of them. Its changes wait for
+  Apply, or are put back; both buttons stay in sight, and what is wrong is said beside them.
+- What belongs to the computer is changed by the system's own tools, which authd runs for an administrator
+  (`System.m`). Settings itself has no rights that other apps don't have.
+- The keyboard reaches every control here, whatever is set for other apps, and what has it is brought into sight. The panes are
+  Command-1 and on.
 - It opens where it was left. Apps' links to macOS's panes (`x-apple.systempreferences:`) open the one that
   answers to it; a link to one Finch doesn't have opens Settings as it was.
 
@@ -347,6 +352,7 @@ name and its control.
 | Appearance | Day or Night, at once in open apps; the style of apps opened from then on; Reduce Motion | SkyLight (`SLSSetAppearanceThemeLegacy`), AppKit's `FinchTheme`, HIServices |
 | Keyboard | the layout in use and those to choose from, which come first in the session menu; Tab to every control | Text Input Sources and the window server; AppKit (`AppleKeyboardUIMode`) |
 | Sound | the devices sound goes to and comes from, their volume and mute | the audio server |
+| Network | the services in use; an address from the network or by hand; name servers and search domains; the computer's name | configd, through `networksetup` |
 | Default Apps | what opens web pages, mail, text, PDF, pictures, music and films | Launch Services |
 
 ## Workbenches
@@ -549,7 +555,8 @@ without touching the compatibility stack.
   apps are asked one at a time; and `/dev/console` stays root's, since a text login may be using it (the
   console user is in SystemConfiguration's store). `tools/vm/test-graphical-login.sh` covers PAM, launchd's
   domain, the console user and restarting, which the host can't.
-- 2026-12-28: Settings, with Appearance, Keyboard, Sound and Default Apps (`settings-test`: by what the services
-  say afterwards; `appearance-change-test`). Day and Night change in apps that are open. Left out, as nothing is
+- 2026-12-28: Settings, with Appearance, Keyboard, Sound, Network and Default Apps (`settings-test`: by what the services
+  say afterwards, with a network of the test's own; `settings-system-test`, in the VM, for the real one;
+  `appearance-change-test`). Day and Night change in apps that are open. Left out, as nothing is
   behind them yet: displays (there's one size and one scale), contrast and transparency (Finch's own drawing has
-  no other), an automatic change of Day and Night, key repeat, and an alert sound to choose.
+  no other), an automatic change of Day and Night, key repeat, and an alert sound to choose. Network has no Wi-Fi, no IPv6 by hand, no proxies and no new services or order.

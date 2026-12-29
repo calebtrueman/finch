@@ -9,6 +9,7 @@
 #include "files-desk.h"
 #include "audioserver.h"
 #import <Carbon/Carbon.h>
+#include <mach-o/dyld.h>
 
 static pid_t settings;
 static NSPoint origin; /* the window's top left on the screen */
@@ -34,6 +35,26 @@ static void
 hit(double x, double y)
 {
     click(origin.x + x, origin.y + y);
+}
+
+static NSString *computer; /* what settings-system.m has for one */
+
+static NSArray<NSString *> *
+runs(void)
+{
+    return [NSDictionary dictionaryWithContentsOfFile:computer][@"runs"];
+}
+
+#define TAB press(48, '\t', 0)
+
+/* What a text field has, typed anew. */
+static void
+fill(double x, double y, const char *text)
+{
+    hit(x, y);
+    usleep(200000);
+    press(0, 'a', CMD);
+    type(text);
 }
 
 static NSString *
@@ -141,6 +162,20 @@ main(int argc, char **argv)
         [fm createDirectoryAtPath:apps withIntermediateDirectories:YES attributes:nil error:NULL];
         NSString *me = [apps stringByAppendingPathComponent:@"Settings.app"];
         [fm copyItemAtPath:@(argv[2]) toPath:me error:NULL];
+        /* (the computer's own settings are the test's too: settings-system.m, built in beside this) */
+        char exe[PATH_MAX], real[PATH_MAX];
+        uint32_t room = sizeof exe;
+        _NSGetExecutablePath(exe, &room);
+        NSString *program = [me stringByAppendingPathComponent:@"Contents/MacOS/Settings"];
+        [fm removeItemAtPath:program error:NULL];
+        [fm copyItemAtPath:[@(realpath(exe, real)).stringByDeletingLastPathComponent stringByAppendingPathComponent:@"finch-settings-fixture"] toPath:program error:NULL];
+        computer = [home stringByAppendingPathComponent:@"computer.plist"];
+        NSDictionary *wired = @{@"name" : @"Ethernet", @"on" : @YES, @"method" : @"DHCP", @"address" : @"192.0.2.10", @"mask" : @"255.255.255.0",
+                                @"router" : @"192.0.2.1", @"servers" : @[], @"domains" : @[], @"givenServers" : @[ @"192.0.2.1" ],
+                                @"givenDomains" : @[ @"example.org" ], @"connected" : @YES};
+        NSMutableDictionary *other = [wired mutableCopy];
+        [other addEntriesFromDictionary:@{@"name" : @"USB Ethernet", @"address" : @"", @"mask" : @"", @"router" : @"", @"connected" : @NO, @"givenServers" : @[], @"givenDomains" : @[]}];
+        [@{@"name" : @"Workshop", @"runs" : @[], @"services" : @[ wired, other ]} writeToFile:computer atomically:YES];
         opener_app(@"Reader", apps);
         opener_app(@"Writer", apps);
         /* (before anything is shown: what the computer the test runs on has for these is its user's) */
@@ -213,6 +248,62 @@ main(int argc, char **argv)
         printf("after another program let it sound: muted again %d\n", until(^BOOL { return muted(); }));
 
         press(21, '4', CMD);
+        printf("-- network: %d\n", pane(@"Network"));
+        settle();
+        picture(@"settings-network.png");
+        choose(493, 221, "Here");
+        /* the address, by the keyboard: then its mask, the router, and both kinds of names */
+        fill(493, 256, "192.0.2.300");
+        hit(620, 484);
+        settle();
+        picture(@"settings-network-wrong.png");
+        printf("an address that isn't one is said to be wrong, and nothing is asked for: %lu\n", (unsigned long)runs().count);
+        fill(493, 256, "192.0.2.77");
+        TAB, TAB, TAB;
+        type("192.0.2.5, 2001:db8::5");
+        TAB;
+        type("example.com");
+        settle();
+        picture(@"settings-network-typed.png");
+        hit(620, 484);
+        until(^BOOL { return runs().count >= 3; });
+        settle();
+        picture(@"settings-network-applied.png");
+        /* a change made elsewhere shows; one asked for and refused stays as it was typed */
+        NSMutableDictionary *c = [NSMutableDictionary dictionaryWithContentsOfFile:computer];
+        c[@"name"] = @"Attic";
+        [c writeToFile:computer atomically:YES];
+        usleep(500000);
+        fill(493, 437, "refused.example");
+        hit(620, 484);
+        until(^BOOL { return runs().count >= 4; });
+        settle();
+        picture(@"settings-network-refused.png");
+        hit(530, 484); /* Put Back */
+        settle();
+        hit(493, 437);
+        TAB; /* the computer's name, which comes into sight; Return is Apply */
+        settle();
+        picture(@"settings-network-name.png");
+        press(0, 'a', CMD);
+        type("Cellar");
+        RETURN;
+        until(^BOOL { return runs().count >= 5; });
+        usleep(600000); /* (the field has the keyboard again when it's done) */
+        settle();
+        for (int i = 0; i < 7; i++)
+            press(48, '\t', SHIFT); /* back up to whether it's in use */
+        settle();
+        picture(@"settings-network-back.png");
+        press(49, ' ', 0);
+        hit(620, 484);
+        until(^BOOL { return runs().count >= 6; });
+        settle();
+        picture(@"settings-network-off.png");
+        for (NSString *r in runs())
+            printf("  %s\n", r.UTF8String);
+
+        press(23, '5', CMD);
         printf("-- default apps: %d\n", pane(@"Default Apps"));
         settle();
         picture(@"settings-apps.png");

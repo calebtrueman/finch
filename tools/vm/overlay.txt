@@ -212,6 +212,9 @@ build/userland/finch-login-driver /usr/local/bin/finch-login-driver
 build/userland/finch-appearance-change-test /usr/local/bin/finch-appearance-change-test
 userland/tests/appearance-change-test.expected /usr/local/share/finch/appearance-change-test.expected
 build/userland/finch-settings-test /usr/local/bin/finch-settings-test
+build/userland/finch-settings-system-test /usr/local/bin/finch-settings-system-test
+userland/tests/settings-system-test.expected /usr/local/share/finch/settings-system-test.expected
+build/userland/finch-settings-fixture /usr/local/bin/finch-settings-fixture
 userland/tests/settings-test.expected /usr/local/share/finch/settings-test.expected
 build/userland/finch-instrumentbar-test /usr/local/bin/finch-instrumentbar-test
 build/userland/finch-instrumentbar-powerless /usr/local/bin/finch-instrumentbar-powerless

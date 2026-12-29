@@ -8,6 +8,9 @@
  *   Keyboard.m    layouts                                     (Text Input Sources, the window server)
  *   Sound.m       devices, volume                             (the audio server)
  *   Apps.m        which app opens what                        (Launch Services)
+ *   Network.m     services, addresses, names                  (System.m)
+ *   System.m      what belongs to the computer: configd's settings, and tools run as its administrator
+ *                 (settings-test has its own in place of it)
  *
  * A pane keeps nothing: it shows what the service that owns a setting says, asks that service for a change, and
  * hears of changes made elsewhere.
@@ -35,12 +38,35 @@
 
 NSFont *technical_font(CGFloat size);
 NSPopUpButton *popup(NSString *says, id target, SEL action);
+NSTextField *field(NSString *says, id delegate);
+
+#pragma mark System.m
+
+/* A network service, as it's set and as it is. */
+@interface Service : NSObject
+@property (copy) NSString *name;
+@property BOOL on;
+@property (copy) NSString *method;                /* configd's: DHCP, Manual, or another */
+@property (copy) NSString *address, *mask, *router; /* those set by hand; otherwise those the network gave */
+@property (copy) NSArray<NSString *> *servers, *domains;       /* set by hand */
+@property (copy) NSArray<NSString *> *givenServers, *givenDomains;
+@property BOOL connected;
+@end
+
+NSArray<Service *> *network_services(void);       /* in the order they are used */
+NSString *computer_name(void);
+void watch_network(void (^changed)(void));        /* on the main thread */
+
+/* Runs a tool of the system's as an administrator, once for each list of arguments, and asks for the password when
+   it has to. Afterwards, on the main thread: nil, or what went wrong (empty when the question was cancelled). */
+void as_administrator(NSString *tool, NSArray<NSArray<NSString *> *> *runs, void (^done)(NSString *wrong));
 
 #pragma mark Panes
 
 @interface Pane : NSObject
 @property (readonly) NSString *key, *name, *symbol;
 @property (readonly) Form *form;                  /* made when it's first shown */
+@property (readonly) NSView *foot;                /* what stays in sight below it, if anything does */
 - (void)fill:(Form *)form;
 - (void)refresh;                                  /* what the system says now */
 @end
@@ -52,4 +78,6 @@ NSPopUpButton *popup(NSString *says, id target, SEL action);
 @interface SoundPane : Pane
 @end
 @interface AppsPane : Pane
+@end
+@interface NetworkPane : Pane
 @end

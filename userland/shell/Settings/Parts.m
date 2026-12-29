@@ -20,6 +20,17 @@ popup(NSString *says, id target, SEL action)
     return p;
 }
 
+NSTextField *
+field(NSString *says, id delegate)
+{
+    NSTextField *f = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 260, 24)];
+    f.delegate = delegate;
+    f.cell.scrollable = YES;
+    f.cell.wraps = NO;
+    [f setAccessibilityLabel:says];
+    return f;
+}
+
 #pragma mark - Pane
 
 @implementation Pane {
@@ -31,6 +42,7 @@ popup(NSString *says, id target, SEL action)
 - (NSString *)symbol { return @""; }
 - (void)fill:(Form *)form {}
 - (void)refresh {}
+- (NSView *)foot { return nil; }
 
 - (Form *)form
 {

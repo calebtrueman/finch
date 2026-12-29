@@ -13,6 +13,14 @@ French goes: 1, and what's left is in use 1
 the volume at the middle: 1
 muted: 1
 after another program let it sound: muted again 1
+-- network: 1
+an address that isn't one is said to be wrong, and nothing is asked for: 0
+  networksetup -setmanual Ethernet 192.0.2.77 255.255.255.0 192.0.2.1
+  networksetup -setdnsservers Ethernet 192.0.2.5 2001:db8::5
+  networksetup -setsearchdomains Ethernet example.com
+  networksetup -setsearchdomains Ethernet refused.example
+  networksetup -setcomputername Cellar
+  networksetup -setnetworkserviceenabled Ethernet off
 -- default apps: 1
 text: Reader, web pages: Reader
 text: Writer, web pages: Writer and Writer, their files: Writer, mail still: Reader

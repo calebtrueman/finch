@@ -2,6 +2,22 @@
 /* Settings: its one window, its menus, and the links that open a pane. */
 #import "Settings.h"
 
+/* Whatever takes the keyboard comes into sight (macOS leaves that to the app). */
+@interface SettingsWindow : NSWindow
+@end
+@implementation SettingsWindow
+- (BOOL)makeFirstResponder:(NSResponder *)r
+{
+    BOOL took = [super makeFirstResponder:r];
+    id v = self.firstResponder;
+    if ([v isKindOfClass:[NSTextView class]] && [v isFieldEditor])
+        v = [v delegate];
+    if (took && [v isKindOfClass:[NSControl class]] && [v enclosingScrollView] && ![v isKindOfClass:[NSTableView class]])
+        [v scrollRectToVisible:NSInsetRect([v bounds], 0, -14)];
+    return took;
+}
+@end
+
 @interface SettingsApp : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate>
 @end
 
@@ -10,6 +26,7 @@
     NSWindow *_window;
     PaneTable *_list;
     NSScrollView *_scroll;
+    NSView *_foot;
     NSString *_asked;
 }
 
@@ -65,9 +82,9 @@ menu(NSMenu *bar, NSString *title)
 - (void)makeWindow
 {
     enum { width = 684, height = 480, list = 172 };
-    _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, width, height)
-                                          styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
-                                            backing:NSBackingStoreBuffered defer:NO];
+    _window = [[SettingsWindow alloc] initWithContentRect:NSMakeRect(0, 0, width, height)
+                                                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+                                                  backing:NSBackingStoreBuffered defer:NO];
     _window.releasedWhenClosed = NO;
     _window.delegate = self;
     _window.contentMinSize = NSMakeSize(620, 320);
@@ -138,6 +155,17 @@ menu(NSMenu *bar, NSString *title)
     Pane *p = _panes[(NSUInteger)_list.selectedRow];
     Form *f = p.form;
     [p refresh];
+    [_foot removeFromSuperview];
+    _foot = p.foot;
+    NSRect all = _window.contentView.bounds, room = _scroll.frame;
+    room.origin.y = _foot ? NSHeight(_foot.frame) : 0;
+    room.size.height = NSHeight(all) - room.origin.y;
+    _scroll.frame = room;
+    if (_foot) {
+        _foot.frame = NSMakeRect(NSMinX(room), 0, NSWidth(room), room.origin.y);
+        _foot.autoresizingMask = NSViewWidthSizable;
+        [_window.contentView addSubview:_foot];
+    }
     [f setFrameSize:NSMakeSize(_scroll.contentSize.width, NSHeight(f.frame))];
     _scroll.documentView = f;
     [f scrollPoint:NSZeroPoint];
@@ -148,7 +176,7 @@ menu(NSMenu *bar, NSString *title)
 
 - (void)show:(NSString *)key
 {
-    NSUInteger row = 0;
+    NSUInteger row = _window && _list.selectedRow >= 0 ? (NSUInteger)_list.selectedRow : 0;
     for (NSUInteger i = 0; i < _panes.count; i++)
         if ([_panes[i].key isEqualToString:key])
             row = i;
@@ -177,7 +205,6 @@ pane_of(NSURL *link)
         @"com.apple.preference.keyboard" : @"keyboard", @"com.apple.keyboard-settings.extension" : @"keyboard",
         @"com.apple.preference.sound" : @"sound", @"com.apple.sound-settings.extension" : @"sound",
         @"com.apple.preference.network" : @"network", @"com.apple.network-settings.extension" : @"network",
-        @"com.apple.preferences.users" : @"accounts", @"com.apple.users-groups-settings.extension" : @"accounts",
     };
     return panes[text ?: @""];
 }
@@ -195,7 +222,7 @@ pane_of(NSURL *link)
 {
     /* (here Tab goes to every control unless the user has said otherwise: it's where that is set) */
     [NSUserDefaults.standardUserDefaults registerDefaults:@{@"AppleKeyboardUIMode" : @2}];
-    _panes = @[ [AppearancePane new], [KeyboardPane new], [SoundPane new], [AppsPane new] ];
+    _panes = @[ [AppearancePane new], [KeyboardPane new], [SoundPane new], [NetworkPane new], [AppsPane new] ];
     [self makeMenus];
 }
 

@@ -1,0 +1,90 @@
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/*
+ * settings-test's computer, in place of Settings' System.m: a network in a file in the test's home, which the tools
+ * run as an administrator change, as networksetup would, and which keeps what they were asked for.
+ */
+#import "Settings.h"
+
+@implementation Service
+@end
+
+static NSString *
+file(void)
+{
+    return [NSHomeDirectory() stringByAppendingPathComponent:@"computer.plist"];
+}
+
+NSArray<Service *> *
+network_services(void)
+{
+    NSMutableArray *found = [NSMutableArray array];
+    for (NSDictionary *d in [NSDictionary dictionaryWithContentsOfFile:file()][@"services"]) {
+        Service *s = [Service new];
+        [s setValuesForKeysWithDictionary:d];
+        [found addObject:s];
+    }
+    return found;
+}
+
+NSString *
+computer_name(void)
+{
+    return [NSDictionary dictionaryWithContentsOfFile:file()][@"name"] ?: @"";
+}
+
+void
+watch_network(void (^changed)(void))
+{
+    static NSData *last;
+    [NSTimer scheduledTimerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *t) {
+        NSData *now = [NSData dataWithContentsOfFile:file()];
+        if (now && ![now isEqual:last]) {
+            last = now;
+            changed();
+        }
+    }];
+}
+
+void
+as_administrator(NSString *tool, NSArray<NSArray<NSString *> *> *runs, void (^done)(NSString *))
+{
+    NSMutableDictionary *all = [NSPropertyListSerialization propertyListWithData:[NSData dataWithContentsOfFile:file()]
+                                                                         options:NSPropertyListMutableContainers format:NULL error:NULL];
+    NSString *wrong = nil;
+    for (NSArray<NSString *> *a in runs) {
+        [all[@"runs"] addObject:[[tool.lastPathComponent stringByAppendingString:@" "] stringByAppendingString:[a componentsJoinedByString:@" "]]];
+        NSString *what = a[0];
+        if ([what isEqualToString:@"-setcomputername"]) {
+            if ([a[1] isEqualToString:@"cancel"])
+                wrong = @"";
+            else
+                all[@"name"] = a[1];
+            continue;
+        }
+        NSMutableDictionary *s = nil;
+        for (NSMutableDictionary *each in all[@"services"])
+            if ([each[@"name"] isEqualToString:a[1]])
+                s = each;
+        NSArray *rest = [a subarrayWithRange:NSMakeRange(2, a.count - 2)];
+        if ([rest isEqualToArray:@[ @"Empty" ]])
+            rest = @[];
+        if ([what isEqualToString:@"-setmanual"]) {
+            [s setValuesForKeysWithDictionary:@{@"method" : @"Manual", @"address" : a[2], @"mask" : a[3], @"router" : a[4]}];
+        } else if ([what isEqualToString:@"-setdhcp"])
+            s[@"method"] = @"DHCP";
+        else if ([what isEqualToString:@"-setdnsservers"])
+            s[@"servers"] = rest;
+        else if ([what isEqualToString:@"-setsearchdomains"]) {
+            if ([rest containsObject:@"refused.example"])
+                wrong = @"Unable to commit changes to network database.";
+            else
+                s[@"domains"] = rest;
+        } else if ([what isEqualToString:@"-setnetworkserviceenabled"])
+            s[@"on"] = @([a[2] isEqualToString:@"on"]);
+        if (wrong)
+            break;
+    }
+    [all writeToFile:file() atomically:YES];
+    /* (not at once: a question to a person takes a while) */
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5), dispatch_get_main_queue(), ^{ done(wrong); });
+}
