@@ -1,5 +1,9 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
-/* A CoreMedia timebase with renderer and time-observer management. */
+/*
+ * A CoreMedia timebase with renderer and time-observer management. As on macOS a boundary is told of each time playing
+ * crosses it, and not when a jump passes it or playing starts there; and who asks for the time in intervals gets it at
+ * their multiples while it runs, and also when it jumps and when its rate changes.
+ */
 #import "AVFInternal.h"
 #import <objc/message.h>
 
@@ -8,9 +12,7 @@
 @property (copy) void (^periodicBlock)(CMTime time);
 @property (copy) void (^boundaryBlock)(void);
 @property CMTime interval;
-@property CMTime lastTime;
 @property NSArray<NSValue *> *times;
-@property NSUInteger nextTimeIndex;
 @end
 
 @implementation AVFRenderTimeObserver
@@ -33,6 +35,7 @@
     NSMutableArray<AVFRenderTimeObserver *> *_finchObservers;
     NSMutableArray<AVFRendererRemoval *> *_finchRemovals;
     BOOL _finchDelaysRateChange;
+    CMTime _finchToldUpTo; /* (on the queue) what was crossed until then has been told */
 }
 
 - (instancetype)init
@@ -48,6 +51,7 @@
         _finchObservers = [NSMutableArray array];
         _finchRemovals = [NSMutableArray array];
         _finchDelaysRateChange = YES;
+        _finchToldUpTo = kCMTimeZero;
     }
     return self;
 }
@@ -68,7 +72,24 @@
 {
     if (rate < 0)
         [NSException raise:NSInvalidArgumentException format:@"rate must be greater than or equal to zero"];
-    CMTimebaseSetRate(_finchTimebase, rate);
+    [self _finchSetRate:rate time:kCMTimeInvalid change:^{ CMTimebaseSetRate(self->_finchTimebase, rate); }];
+}
+
+/* The timebase changes on the queue, so that what's crossed before and after are told apart. */
+- (void)_finchSetRate:(float)rate time:(CMTime)time change:(dispatch_block_t)change
+{
+    dispatch_sync(_finchQueue, ^{
+        [self _finchTellCrossed];
+        BOOL jumps = CMTIME_IS_VALID(time), changes = CMTimebaseGetRate(self->_finchTimebase) != rate;
+        change();
+        CMTime now = self->_finchToldUpTo = CMTimebaseGetTime(self->_finchTimebase);
+        for (AVFRenderTimeObserver *observer in self->_finchObservers) {
+            void (^callback)(CMTime) = observer.periodicBlock;
+            for (int i = 0; callback && i < (jumps && changes && rate ? 2 : jumps || changes); i++)
+                dispatch_async(observer.queue, ^{ callback(now); });
+        }
+        [self _finchStartTimer];
+    });
 }
 
 - (void)setRate:(float)rate time:(CMTime)time
@@ -78,12 +99,11 @@
 
 - (void)setRate:(float)rate time:(CMTime)time atHostTime:(CMTime)hostTime
 {
-    if (rate < 0 || (CMTIME_IS_NUMERIC(time) && CMTimeCompare(time, kCMTimeZero) < 0) ||
-        (CMTIME_IS_NUMERIC(hostTime) && CMTimeCompare(hostTime, kCMTimeZero) < 0))
-        [NSException raise:NSInvalidArgumentException format:@"rate, time, or host time is out of range"];
+    if (rate < 0 || (CMTIME_IS_NUMERIC(hostTime) && CMTimeCompare(hostTime, kCMTimeZero) < 0))
+        [NSException raise:NSInvalidArgumentException format:@"rate or host time is out of range"];
     if (!CMTIME_IS_NUMERIC(hostTime))
         hostTime = CMClockGetTime(CMClockGetHostTimeClock());
-    CMTimebaseSetRateAndAnchorTime(_finchTimebase, rate, time, hostTime);
+    [self _finchSetRate:rate time:time change:^{ CMTimebaseSetRateAndAnchorTime(self->_finchTimebase, rate, time, hostTime); }];
 }
 
 - (BOOL)delaysRateChangeUntilHasSufficientMediaData { return _finchDelaysRateChange; }
@@ -146,8 +166,8 @@
     observer.queue = queue ?: dispatch_get_main_queue();
     observer.periodicBlock = block;
     observer.interval = interval;
-    observer.lastTime = self.currentTime;
-    dispatch_async(_finchQueue, ^{
+    dispatch_sync(_finchQueue, ^{
+        [self _finchTellCrossed];
         [self->_finchObservers addObject:observer];
         [self _finchStartTimer];
     });
@@ -156,14 +176,13 @@
 
 - (id)addBoundaryTimeObserverForTimes:(NSArray<NSValue *> *)times queue:(dispatch_queue_t)queue usingBlock:(void (^)(void))block
 {
-    if (!times || !block)
-        [NSException raise:NSInvalidArgumentException format:@"times and block must not be nil"];
+    if (!times.count || !block)
+        [NSException raise:NSInvalidArgumentException format:@"times and block must be given"];
     NSMutableArray<NSValue *> *validTimes = [NSMutableArray array];
     for (NSValue *value in times) {
         CMTime time = value.CMTimeValue;
-        if (!CMTIME_IS_NUMERIC(time) || CMTimeCompare(time, kCMTimeZero) < 0)
-            [NSException raise:NSInvalidArgumentException format:@"each boundary time must be nonnegative and numeric"];
-        [validTimes addObject:value];
+        if (CMTIME_IS_NUMERIC(time)) /* (the others are never crossed) */
+            [validTimes addObject:value];
     }
     [validTimes sortUsingComparator:^NSComparisonResult(NSValue *left, NSValue *right) {
         return CMTimeCompare(left.CMTimeValue, right.CMTimeValue);
@@ -172,7 +191,8 @@
     observer.queue = queue ?: dispatch_get_main_queue();
     observer.boundaryBlock = block;
     observer.times = [validTimes copy];
-    dispatch_async(_finchQueue, ^{
+    dispatch_sync(_finchQueue, ^{
+        [self _finchTellCrossed];
         [self->_finchObservers addObject:observer];
         [self _finchStartTimer];
     });
@@ -181,20 +201,19 @@
 
 - (void)removeTimeObserver:(id)observer
 {
+    __block BOOL found;
     dispatch_sync(_finchQueue, ^{
-        AVFRenderTimeObserver *found = nil;
-        for (AVFRenderTimeObserver *candidate in self->_finchObservers)
-            if (candidate == observer) { found = candidate; break; }
-        if (!found)
-            [NSException raise:NSInvalidArgumentException format:@"observer was not created by this synchronizer"];
-        [self->_finchObservers removeObject:found];
+        found = [self->_finchObservers indexOfObjectIdenticalTo:observer] != NSNotFound;
+        [self->_finchObservers removeObjectIdenticalTo:observer];
         [self _finchStopTimerIfIdle];
     });
+    if (!found)
+        [NSException raise:NSInvalidArgumentException format:@"observer was not created by this synchronizer"];
 }
 
 - (void)_finchStartTimer
 {
-    if (_finchTimer)
+    if (_finchTimer || [self _finchIsIdle])
         return;
     _finchTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _finchQueue);
     dispatch_source_set_timer(_finchTimer, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC), 10 * NSEC_PER_MSEC, NSEC_PER_MSEC);
@@ -203,36 +222,40 @@
     dispatch_resume(_finchTimer);
 }
 
+/* (nothing is crossed while time stands still) */
+- (BOOL)_finchIsIdle { return !_finchRemovals.count && (!_finchObservers.count || !CMTimebaseGetRate(_finchTimebase)); }
+
 - (void)_finchStopTimerIfIdle
 {
-    if (_finchObservers.count || _finchRemovals.count || !_finchTimer)
+    if (!_finchTimer || ![self _finchIsIdle])
         return;
     dispatch_source_cancel(_finchTimer);
     _finchTimer = nil;
 }
 
+- (void)_finchTellCrossed
+{
+    CMTime from = _finchToldUpTo, now = self.currentTime;
+    if (CMTimeCompare(now, from) <= 0)
+        return;
+    _finchToldUpTo = now;
+    for (AVFRenderTimeObserver *observer in _finchObservers) {
+        void (^periodic)(CMTime) = observer.periodicBlock;
+        if (periodic) {
+            double interval = CMTimeGetSeconds(observer.interval);
+            if (floor(CMTimeGetSeconds(now) / interval) > floor(CMTimeGetSeconds(from) / interval))
+                dispatch_async(observer.queue, ^{ periodic(now); });
+        }
+        for (NSValue *time in observer.times)
+            if (CMTimeCompare(time.CMTimeValue, from) > 0 && CMTimeCompare(time.CMTimeValue, now) <= 0)
+                dispatch_async(observer.queue, observer.boundaryBlock);
+    }
+}
+
 - (void)_finchTick
 {
+    [self _finchTellCrossed];
     CMTime now = self.currentTime;
-    for (AVFRenderTimeObserver *observer in [_finchObservers copy]) {
-        if (observer.periodicBlock) {
-            CMTime elapsed = CMTimeSubtract(now, observer.lastTime);
-            if (CMTIME_IS_NUMERIC(elapsed) && CMTimeCompare(elapsed, observer.interval) >= 0) {
-                observer.lastTime = now;
-                void (^callback)(CMTime) = observer.periodicBlock;
-                dispatch_async(observer.queue, ^{ callback(now); });
-            }
-        } else {
-            while (observer.nextTimeIndex < observer.times.count &&
-                   CMTimeCompare(now, observer.times[observer.nextTimeIndex].CMTimeValue) >= 0) {
-                observer.nextTimeIndex++;
-                void (^callback)(void) = observer.boundaryBlock;
-                dispatch_async(observer.queue, callback);
-            }
-            if (observer.nextTimeIndex >= observer.times.count)
-                [_finchObservers removeObject:observer];
-        }
-    }
     for (AVFRendererRemoval *removal in [_finchRemovals copy]) {
         if (!CMTIME_IS_NUMERIC(removal.time) || CMTimeCompare(now, removal.time) >= 0) {
             [_finchRemovals removeObject:removal];
