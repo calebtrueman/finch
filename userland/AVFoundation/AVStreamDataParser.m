@@ -6,7 +6,7 @@
  * SDK; how it behaves was measured on macOS 26.4 (avstreamparser-test).
  *
  * It reads fragmented MPEG-4 and QuickTime only, and says so when asked: Apple's takes transport streams, MP3, ADTS and
- * WebVTT too, and pictures whose parameter sets are among the samples ('avc3', 'hev1').
+ * WebVTT too, and HEVC whose parameter sets are among the samples ('hev1').
  */
 #import "AVFInternal.h"
 #import "AVFTimeline.h"
@@ -165,6 +165,7 @@ next_box(Reader *r, uint32_t *type, Reader *body)
     NSData *_defaults;      /* of Defaults: what the header says of the tracks' fragments; nil: there are to be none */
     NSMutableArray<AVFStreamGroup *> *_waiting; /* for their bytes, in the stream's order */
     NSMutableSet<NSNumber *> *_unwanted;
+    NSMutableDictionary<NSNumber *, id> *_inStream; /* tracks' descriptions with the parameter sets found last among their samples */
 }
 
 + (NSArray<NSString *> *)audiovisualMIMETypes
@@ -196,10 +197,13 @@ codecs_of(NSString *type)
     NSString *codecs = codecs_of(extendedMIMEType);
     if (!codecs.length)
         return YES;
-    for (NSString *codec in [codecs componentsSeparatedByString:@","])
-        if (![AVURLAsset isPlayableExtendedMIMEType:[NSString stringWithFormat:@"video/mp4; codecs=\"%@\"",
-                                                     [codec stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]]])
+    for (NSString *named in [codecs componentsSeparatedByString:@","]) {
+        NSString *codec = [named stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if ([codec hasPrefix:@"avc3"]) /* (a player doesn't take it from a file; here it comes out as 'avc1') */
+            codec = [@"avc1" stringByAppendingString:[codec substringFromIndex:4]];
+        if (![AVURLAsset isPlayableExtendedMIMEType:[NSString stringWithFormat:@"video/mp4; codecs=\"%@\"", codec]])
             return NO;
+    }
     return YES;
 }
 
@@ -357,6 +361,7 @@ codecs_of(NSString *type)
     if (another && [delegate respondsToSelector:@selector(streamDataParser:didReachEndOfTrackWithTrackID:mediaType:)])
         for (AVAssetTrack *t in _asset.tracks)
             [delegate streamDataParser:self didReachEndOfTrackWithTrackID:t.trackID mediaType:t.mediaType];
+    _inStream = nil;
     _movie = movie;
     _defaults = defaults;
     _asset = [[AVStreamDataAsset alloc] initWithMovie:movie];
@@ -488,8 +493,78 @@ movie_time(const AVFMovie *m, const AVFTrack *t, int64_t media)
     return !media && !starts && t->editCount == 1 ? CMTimeMake(0, (int32_t)m->timescale) : time;
 }
 
+/* H.264 whose parameter sets may be among its samples ('avc3'): its description, as 'avc1' with the sets that hold for these
+   samples. As on macOS the size stays the one the track is described with, and the sets' places in the samples are filled
+   with filler (NAL units of type 12). */
+static CMFormatDescriptionRef
+copy_with_sets(CMFormatDescriptionRef format, const AVFStreamGroup *g, uint8_t *bytes) CF_RETURNS_RETAINED
+{
+    int lengthSize = 4;
+    size_t had = 0;
+    CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, 0, NULL, NULL, &had, &lengthSize);
+    NSMutableArray<NSData *> *sps = [NSMutableArray array], *pps = [NSMutableArray array];
+    const Sample *s = g->samples.bytes;
+    uint8_t *p = bytes;
+    for (size_t i = 0; i < g->samples.length / sizeof *s; i++) {
+        uint8_t *end = p + s[i].size;
+        for (uint8_t *q = p; end - q > lengthSize;) {
+            size_t n = 0;
+            for (int b = 0; b < lengthSize; b++)
+                n = n << 8 | *q++;
+            if (!n || n > (size_t)(end - q))
+                break;
+            NSMutableArray *kind = (*q & 31) == 7 && n > 3 ? sps : (*q & 31) == 8 ? pps : nil;
+            NSData *set = kind ? [NSData dataWithBytes:q length:n] : nil;
+            if (set && ![kind containsObject:set])
+                [kind addObject:set];
+            if (set) {
+                memset(q, 0xff, n);
+                q[0] = 12;
+                if (n > 1)
+                    q[n - 1] = 0x80;
+            }
+            q += n;
+        }
+        p = end;
+    }
+    BOOL found = sps.count || pps.count;
+    if (!found && CMFormatDescriptionGetMediaSubType(format) == kCMVideoCodecType_H264)
+        return (CMFormatDescriptionRef)CFRetain(format);
+    CFDictionaryRef all = CMFormatDescriptionGetExtensions(format);
+    NSMutableDictionary *extensions = [(__bridge NSDictionary *)all mutableCopy] ?: [NSMutableDictionary dictionary];
+    if (found) {
+        /* (of a kind that isn't there, those from before still hold) */
+        BOOL newSPS = sps.count, newPPS = pps.count;
+        for (size_t i = 0; i < had; i++) {
+            const uint8_t *set;
+            size_t n;
+            if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, i, &set, &n, NULL, NULL) != noErr || !n)
+                continue;
+            if ((*set & 31) == 7 ? !newSPS : !newPPS)
+                [(*set & 31) == 7 ? sps : pps addObject:[NSData dataWithBytes:set length:n]];
+        }
+        NSArray<NSData *> *sets = [sps arrayByAddingObjectsFromArray:pps];
+        const uint8_t *pointers[64];
+        size_t sizes[64], n = MIN(sets.count, 64u);
+        for (size_t i = 0; i < n; i++)
+            pointers[i] = sets[i].bytes, sizes[i] = sets[i].length;
+        CMFormatDescriptionRef made = NULL;
+        if (CMVideoFormatDescriptionCreateFromH264ParameterSets(NULL, n, pointers, sizes, lengthSize, &made) != noErr)
+            return (CMFormatDescriptionRef)CFRetain(format); /* (broken ones: the decoder says so) */
+        NSDictionary *atoms = (__bridge NSDictionary *)CMFormatDescriptionGetExtension(made, kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms);
+        NSMutableDictionary *mine = [NSMutableDictionary dictionaryWithDictionary:extensions[(id)kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms]];
+        [mine addEntriesFromDictionary:atoms];
+        extensions[(id)kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms] = mine;
+        CFRelease(made);
+    }
+    CMVideoDimensions size = CMVideoFormatDescriptionGetDimensions(format);
+    CMFormatDescriptionRef out = NULL;
+    CMVideoFormatDescriptionCreate(NULL, kCMVideoCodecType_H264, size.width, size.height, (__bridge CFDictionaryRef)extensions, &out);
+    return out ?: (CMFormatDescriptionRef)CFRetain(format);
+}
+
 static CMSampleBufferRef
-copy_samples(const AVFMovie *m, const AVFStreamGroup *g, const uint8_t *bytes)
+copy_samples(const AVFMovie *m, const AVFStreamGroup *g, CMFormatDescriptionRef format, const uint8_t *bytes)
 {
     const AVFTrack *t = g->track;
     const Sample *s = g->samples.bytes;
@@ -512,7 +587,7 @@ copy_samples(const AVFMovie *m, const AVFStreamGroup *g, const uint8_t *bytes)
         return NULL;
     if (length)
         CMBlockBufferReplaceDataBytes(bytes, block, 0, length);
-    CMSampleBufferCreateReady(NULL, block, g->format, (CMItemCount)n, alikeTimes ? 1 : (CMItemCount)n, timing, alikeSizes ? 1 : (CMItemCount)n, sizes, &out);
+    CMSampleBufferCreateReady(NULL, block, format, (CMItemCount)n, alikeTimes ? 1 : (CMItemCount)n, timing, alikeSizes ? 1 : (CMItemCount)n, sizes, &out);
     CFRelease(block);
     if (!out)
         return NULL;
@@ -569,7 +644,15 @@ copy_samples(const AVFMovie *m, const AVFStreamGroup *g, const uint8_t *bytes)
         CMPersistentTrackID track = (CMPersistentTrackID)g->track->trackID;
         if (![self shouldProvideMediaDataForTrackID:track])
             continue;
-        CMSampleBufferRef sample = copy_samples(_movie, g, (const uint8_t *)_bytes.bytes + (g->start - _from));
+        uint8_t *bytes = (uint8_t *)_bytes.mutableBytes + (g->start - _from);
+        id format = (__bridge id)g->format;
+        if (CMFormatDescriptionGetMediaSubType(g->format) == 'avc3') {
+            format = (__bridge_transfer id)copy_with_sets((__bridge CMFormatDescriptionRef)(_inStream[@(track)] ?: format), g, bytes);
+            if (!_inStream)
+                _inStream = [NSMutableDictionary dictionary];
+            _inStream[@(track)] = format;
+        }
+        CMSampleBufferRef sample = copy_samples(_movie, g, (__bridge CMFormatDescriptionRef)format, bytes);
         if (!sample)
             continue;
         if ([delegate respondsToSelector:@selector(streamDataParser:didProvideMediaData:forTrackID:mediaType:flags:)])

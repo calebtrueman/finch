@@ -58,6 +58,8 @@ sum(const void *p, size_t n)
     return (unsigned)h[0] << 16 | (unsigned)h[1] << 8 | h[2];
 }
 
+static BOOL show_sets;
+
 static void
 show_sample(CMSampleBufferRef s)
 {
@@ -79,6 +81,19 @@ show_sample(CMSampleBufferRef s)
     CMSampleBufferGetSampleTimingInfoArray(s, 0, NULL, &times);
     CMSampleBufferGetSampleSizeArray(s, 0, NULL, &sizes);
     printf(" timings %ld sizes %ld", (long)times, (long)sizes);
+    if (show_sets) {
+        CMVideoDimensions size = CMVideoFormatDescriptionGetDimensions(f);
+        size_t count = 0;
+        int length = 0;
+        OSStatus e = CMVideoFormatDescriptionGetH264ParameterSetAtIndex(f, 0, NULL, NULL, &count, &length);
+        printf(" %dx%d sets %zu of %d %d", size.width, size.height, count, length, e);
+        for (size_t i = 0; i < count; i++) {
+            const uint8_t *set;
+            size_t n;
+            if (!CMVideoFormatDescriptionGetH264ParameterSetAtIndex(f, i, &set, &n, NULL, NULL))
+                printf(" %zu/%06x", n, sum(set, n));
+        }
+    }
     CFArrayRef each = CMSampleBufferGetSampleAttachmentsArray(s, false);
     for (CFIndex i = 0; each && i < MIN(CFArrayGetCount(each), 2); i++)
         printf(" [%s]", plain(CFArrayGetValueAtIndex(each, i)).UTF8String);
@@ -148,8 +163,31 @@ video_format(void)
     return f;
 }
 
+/* Parameter sets to go before the key pictures of 'avc3': as they are above, or for pictures of 320x176. */
+static NSData *before_keys;
+
+static NSData *
+in_stream(int which)
+{
+    CMFormatDescriptionRef f = video_format();
+    if (which == 2) {
+        static const uint8_t sps[] = {0x27, 0x42, 0x00, 0x0d, 0xab, 0x40, 0xa0, 0xbc, 0x80},
+                             pps[] = {0x28, 0xce, 0x3c, 0x80};
+        CMVideoFormatDescriptionCreateFromH264ParameterSets(NULL, 2, (const uint8_t *const[]){sps, pps}, (const size_t[]){sizeof sps, sizeof pps}, 4, &f);
+    }
+    NSMutableData *d = [NSMutableData data];
+    for (size_t i = 0; i < 2; i++) {
+        const uint8_t *set;
+        size_t n;
+        CMVideoFormatDescriptionGetH264ParameterSetAtIndex(f, i, &set, &n, NULL, NULL);
+        w32(d, (uint32_t)n);
+        [d appendBytes:set length:n];
+    }
+    return d;
+}
+
 typedef struct {
-    uint32_t track, handler, scale, codec; /* codec: 'avc1', 'mp4a', 'Opus', 'fLaC' */
+    uint32_t track, handler, scale, codec; /* codec: 'avc1', 'mp4a', 'Opus', 'fLaC'; 'he 1' and 'he 2' are High Efficiency 'mp4a' */
     int64_t starts;                        /* where its edit starts; -1: it has none; -1000: an empty edit of a second first */
     uint32_t duration;
 } Track;
@@ -158,19 +196,35 @@ static NSData *
 sample_entry(uint32_t codec)
 {
     NSMutableData *d = [NSMutableData data];
-    if (codec == 'avc1') {
+    if (codec == 'avc1' || codec == 'avc3' || codec == 'no 3') { /* ('no 3': 'avc3' without sets in its description) */
         CMBlockBufferRef b = NULL;
         CMVideoFormatDescriptionCopyAsBigEndianImageDescriptionBlockBuffer(NULL, video_format(), kCFStringEncodingMacRoman, kCMImageDescriptionFlavor_ISOFamily, &b);
         d.length = CMBlockBufferGetDataLength(b);
         CMBlockBufferCopyDataBytes(b, 0, d.length, d.mutableBytes);
         CFRelease(b);
+        if (codec != 'avc1')
+            memcpy((char *)d.mutableBytes + 4, "avc3", 4);
+        if (codec == 'no 3') {
+            static const uint8_t none[] = {0, 0, 0, 15, 'a', 'v', 'c', 'C', 1, 0x42, 0xc0, 0x0a, 0xff, 0xe0, 0};
+            [d replaceBytesInRange:NSMakeRange(86, d.length - 86) withBytes:none length:sizeof none];
+            uint32_t size = CFSwapInt32HostToBig((uint32_t)d.length);
+            memcpy(d.mutableBytes, &size, 4);
+        }
         return d;
     }
-    uint32_t rate = codec == 'mp4a' ? 44100 : 48000;
+    BOOL he = codec == 'he 1' || codec == 'he 2';
+    uint32_t rate = codec == 'mp4a' || he ? 44100 : 48000;
     w32(d, 0), w16(d, 0), w16(d, 1), w32(d, 0), w32(d, 0), w16(d, 2), w16(d, 16), w32(d, 0), w32(d, rate << 16);
     if (codec == 'mp4a')
         [d appendData:full_box('esds', 0, ^(NSMutableData *e) {
             static const uint8_t es[] = {0x03, 0x19, 0, 0, 0, 0x04, 0x11, 0x40, 0x15, 0, 0, 0, 0, 1, 0xf4, 0, 0, 1, 0xf4, 0, 0x05, 0x02, 0x12, 0x10, 0x06, 0x01, 0x02};
+            [e appendBytes:es length:sizeof es];
+        })];
+    else if (he)
+        [d appendData:full_box('esds', 0, ^(NSMutableData *e) {
+            uint8_t es[] = {0x03, 0x1b, 0, 0, 0, 0x04, 0x13, 0x40, 0x15, 0, 0, 0, 0, 1, 0xf4, 0, 0, 1, 0xf4, 0, 0x05, 0x04, 0x2b, 0x92, 0x08, 0x00, 0x06, 0x01, 0x02};
+            if (codec == 'he 2') /* (one channel at 22050 Hz makes two at 44100) */
+                es[22] = 0xeb, es[23] = 0x8a;
             [e appendBytes:es length:sizeof es];
         })];
     else if (codec == 'Opus') {
@@ -183,7 +237,7 @@ sample_entry(uint32_t codec)
             [e appendBytes:info length:sizeof info];
             e.length += 20;
         })];
-    return box(codec, d);
+    return box(he ? 'mp4a' : codec, d);
 }
 
 static NSData *
@@ -249,7 +303,9 @@ fragment(const Track *t, int n, uint32_t sequence, uint32_t at, int count, int h
         NSMutableArray *mine = [NSMutableArray array];
         for (int k = 0; k < count; k++) {
             uint32_t size = how & SizeOfAll ? 50 : 30 + (uint32_t)((k * 17 + (int)at + i) % 23);
-            [mine addObject:@(size)];
+            NSData *sets = k % 4 ? nil : before_keys;
+            [mine addObject:@(size + sets.length)];
+            [media appendData:sets ?: NSData.data];
             w32(media, size - 4);
             w8(media, k % 4 ? 0x41 : 0x65);
             for (uint32_t b = 5; b < size; b++)
@@ -296,8 +352,8 @@ fragment(const Track *t, int n, uint32_t sequence, uint32_t at, int count, int h
 }
 
 static const Track video = {1, 'vide', 600, 'avc1', -1, 20}, sound = {2, 'soun', 44100, 'mp4a', -1, 1024}, opus = {3, 'soun', 48000, 'Opus', -1, 960},
-                   flac = {4, 'soun', 48000, 'fLaC', -1, 4096}, edited = {1, 'vide', 600, 'avc1', 40, 20},
-                   late = {1, 'vide', 600, 'avc1', -1000, 20}, primed = {2, 'soun', 44100, 'mp4a', 1024, 1024}, primed2 = {2, 'soun', 44100, 'mp4a', 2112, 1024}, zero = {1, 'vide', 600, 'avc1', 0, 20};
+                   flac = {4, 'soun', 48000, 'fLaC', -1, 4096}, he1 = {2, 'soun', 44100, 'he 1', -1, 2048}, he2 = {2, 'soun', 44100, 'he 2', -1, 2048}, edited = {1, 'vide', 600, 'avc1', 40, 20},
+                   late = {1, 'vide', 600, 'avc1', -1000, 20}, in1 = {1, 'vide', 600, 'avc3', -1, 20}, in2 = {1, 'vide', 600, 'no 3', -1, 20}, primed = {2, 'soun', 44100, 'mp4a', 1024, 1024}, primed2 = {2, 'soun', 44100, 'mp4a', 2112, 1024}, zero = {1, 'vide', 600, 'avc1', 0, 20};
 
 static void
 attempt(const char *name, void (^body)(AVStreamDataParser *, Listener *))
@@ -439,14 +495,36 @@ main(int argc, char **argv)
             give(p, "all", joined(@[ box('styp', kind), head, two ]));
         });
         ATTEMPT("free room first") { give(p, "all", joined(@[ box('free', [NSMutableData dataWithLength:20]), head, two ])); });
+        show_sets = YES;
+        for (int bare = 0; bare < 2; bare++) {
+            const Track *t = bare ? &in2 : &in1;
+            ATTEMPT(bare ? "sets only among the samples" : "sets among the samples too") {
+                give(p, "head", start(t, 1, 0, YES));
+                before_keys = in_stream(1);
+                give(p, "one", fragment(t, 1, 1, 0, 6, 0));
+                before_keys = in_stream(2);
+                give(p, "other pictures", fragment(t, 1, 2, 200, 5, 0));
+                before_keys = nil;
+                give(p, "without", fragment(t, 1, 3, 400, 2, 0));
+            });
+            ATTEMPT("the first without sets") { give(p, "head", start(t, 1, 0, YES)), give(p, "one", fragment(t, 1, 1, 0, 3, 0)); });
+        }
+        ATTEMPT("sets among samples that aren't said to have them") {
+            before_keys = in_stream(2);
+            give(p, "head", start(&video, 1, 0, YES)), give(p, "one", fragment(&video, 1, 1, 0, 2, 0));
+            before_keys = nil;
+        });
+        show_sets = NO;
         ATTEMPT("AAC alone") { give(p, "head", start(&sound, 1, 0, YES)), give(p, "one", fragment(&sound, 1, 1, 0, 100, 0)), give(p, "two", fragment(&sound, 1, 2, 2322, 3, SizeOfAll)); });
+        ATTEMPT("High Efficiency") { give(p, "head", start(&he1, 1, 0, YES)), give(p, "one", fragment(&he1, 1, 1, 0, 50, 0)), give(p, "two", fragment(&he1, 1, 2, 1161, 3, SizeOfAll)); });
+        ATTEMPT("High Efficiency, version 2") { give(p, "head", start(&he2, 1, 0, YES)), give(p, "one", fragment(&he2, 1, 1, 0, 50, 0)), give(p, "two", fragment(&he2, 1, 2, 1161, 3, SizeOfAll)); });
         ATTEMPT("Opus") { give(p, "head", start(&opus, 1, 0, YES)), give(p, "one", fragment(&opus, 1, 1, 0, 60, 0)), give(p, "two", fragment(&opus, 1, 2, 1200, 5, 0)); });
         ATTEMPT("FLAC") { give(p, "head", start(&flac, 1, 0, YES)), give(p, "one", fragment(&flac, 1, 1, 0, 6, 0)), give(p, "two", fragment(&flac, 1, 2, 512, 5, 0)); });
         ATTEMPT("a track the head doesn't have") { give(p, "head", start(&video, 1, 0, YES)), give(p, "one", fragment(&sound, 1, 1, 0, 4, 0)), give(p, "two", fragment(&video, 1, 2, 0, 4, 0)); });
         ATTEMPT("two fragments, one of them cut") { give(p, "head", head), give(p, "one and a half", joined(@[ one, [two subdataWithRange:NSMakeRange(0, two.length - 100)] ])); [p providePendingMediaData]; });
         if (!only) {
             printf("types\n");
-            for (NSString *c in @[ @"avc1.42E01E, mp4a.40.2", @"avc1.42E01E", @"mp4a.40.2", @"mp4a.67", @"mp4a.69", @"mp4a.6B", @"Opus", @"opus", @"fLaC", @"flac", @"alac",
+            for (NSString *c in @[ @"avc1.42E01E, mp4a.40.2", @"avc1.42E01E", @"mp4a.40.2", @"mp4a.40.5", @"mp4a.40.29", @"avc3.42E01E", @"mp4a.40.2,avc3.640028", @"mp4a.67", @"mp4a.69", @"mp4a.6B", @"Opus", @"opus", @"fLaC", @"flac", @"alac",
                                     @"mp3", @"av01.0.05M.08", @"vp09.00.10.08", @"stpp", @"bogus", @"avc1.42E01E, bogus", @"" ])
                 printf("  %s: %d %d, %s\n", c.UTF8String, [AVStreamDataParser canParseExtendedMIMEType:[NSString stringWithFormat:@"video/mp4; codecs=\"%@\"", c]],
                        [AVStreamDataParser canParseExtendedMIMEType:[NSString stringWithFormat:@"audio/mp4; codecs=\"%@\"", c]],

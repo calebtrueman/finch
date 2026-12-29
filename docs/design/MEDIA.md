@@ -581,7 +581,7 @@ What WebKit's `<video>` and `<audio>` ask of AVFoundation:
   sets on the loader (WebKit's) is used for the requests. A server without ranges, a missing file and bytes that aren't
   media fail with macOS's errors. A cancelled value stays cancelled, and the delegate isn't told, as measured on macOS.
 - **Which types play.** `+isPlayableExtendedMIMEType:` answers for the codecs Finch decodes, so it says no where
-  macOS says yes: HEVC, HE-AAC, AC-3, E-AC-3, MPEG-4 Part 2, ProRes, Vorbis, AMR, playlists and transport streams.
+  macOS says yes: HEVC, AC-3, E-AC-3, MPEG-4 Part 2, ProRes, Vorbis, AMR, playlists and transport streams.
 - **Outputs.** `AVPlayerItemVideoOutput` tells its delegate of new pictures and of jumps in time, and
   the item has a `timebase` others can read.
 - **Audio processing taps.** `MediaToolbox.framework` (`userland/MediaToolbox`) has `MTAudioProcessingTap` and the
@@ -614,10 +614,10 @@ The time observers of `AVSampleBufferRenderSynchronizer` are told what macOS's a
 it, not when a jump passes it or playing starts on it; those who ask for intervals also of jumps and changes of rate.
 
 `AVStreamDataParser`, private and used by WebKit, takes an MPEG-4 or QuickTime movie in fragments, cut anywhere, and
-gives its tracks and samples. H.264, AAC, Opus and FLAC are tested; other codecs that Finch plays from files should work,
-and aren't tried. Missing: HEVC and Dolby's sound (no decoders),
-HE-AAC, H.264 with its parameter sets in the stream (`avc3`), transport streams, bare MP3 and AAC, WebVTT, and films
-protected by keys. It says no to them, where macOS says yes. Also missing: showing one renderer's pictures in several
+gives its tracks and samples. H.264, AAC (High Efficiency too), Opus and FLAC are tested; other codecs that Finch plays
+from files should work, and aren't tried. H.264 may have its parameter sets among the samples (`avc3`): the samples are
+described with the sets found last. Missing: HEVC and Dolby's sound (no decoders), transport streams, bare MP3 and AAC,
+WebVTT, and films protected by keys. It says no to them, where macOS says yes. Also missing: showing one renderer's pictures in several
 layers.
 
 `avstreamparser-test` and `avrender-sync-test` compare with macOS. `avvideo-renderer-test` runs on Finch only, against
