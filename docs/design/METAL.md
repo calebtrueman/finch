@@ -392,7 +392,11 @@ It costs a library of tens of megabytes, a second way to run each instruction to
 ## MetalPerformanceShaders
 
 `userland/MetalPerformanceShaders`, laid out as macOS's: the frameworks inside it hold the classes. What isn't there yet has no class at all, and
-`MPSSupportsMTLDevice` says no until the whole works, so that programs that ask do without.
+`MPSSupportsMTLDevice` says no as long as kernels that Apple's headers declare are missing, so that programs that ask do without.
+
+This is a known difference from Apple's feature table, which lists MetalPerformanceShaders among what the GPU families bring. On Finch a family speaks for
+Metal itself, and `MPSSupportsMTLDevice` alone for this framework: that is the job its header gives it. A program that takes a family as a promise
+of MetalPerformanceShaders, without asking, may miss a class.
 
 | Part | State |
 |---|---|
