@@ -284,8 +284,10 @@ url_error(NSInteger code, NSURL *url, NSString *underlying, NSInteger under)
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didFinishCollectingMetrics:(NSURLSessionTaskMetrics *)metrics
 {
     AVFAnswer *a = [self answerFor:task ended:NO];
-    if (a)
-        a->address = metrics.transactionMetrics.lastObject.remoteAddress;
+    /* (a client's session can have metrics of its own, as WebKit's does, that don't know the address) */
+    NSURLSessionTaskTransactionMetrics *last = metrics.transactionMetrics.lastObject;
+    if (a && [last respondsToSelector:@selector(remoteAddress)])
+        a->address = last.remoteAddress;
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error
 {
