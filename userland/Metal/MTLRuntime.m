@@ -180,6 +180,10 @@ is_descriptor(id v)
            [v respondsToSelector:@selector(copyWithZone:)];
 }
 
+/* What a function's constants are set to (MTLMethods.m). */
+NSDictionary *FinchMTLConstantValues(MTLFunctionConstantValues *values);
+void FinchMTLSetConstantValues(MTLFunctionConstantValues *values, NSDictionary *all);
+
 id
 FinchMTLCopy(id object)
 {
@@ -206,6 +210,8 @@ FinchMTLCopy(id object)
           d[i] = is_descriptor(e) ? [e copy] : e;
         }];
     }
+    if ([object isKindOfClass:MTLFunctionConstantValues.class])
+        FinchMTLSetConstantValues(copy, FinchMTLConstantValues(object));
     return copy;
 }
 
@@ -222,6 +228,8 @@ FinchMTLEqual(id object, id other)
             return NO;
     }
     NSDictionary *x = objc_getAssociatedObject(object, kElements), *y = objc_getAssociatedObject(other, kElements);
+    if ([object isKindOfClass:MTLFunctionConstantValues.class] && ![FinchMTLConstantValues(object) isEqual:FinchMTLConstantValues(other)])
+        return NO;
     return (x.count == 0 && y.count == 0) || [x isEqual:y];
 }
 

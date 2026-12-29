@@ -220,6 +220,12 @@ FinchMTLConstantValues(MTLFunctionConstantValues *values)
     return [constants(values) copy];
 }
 
+void
+FinchMTLSetConstantValues(MTLFunctionConstantValues *values, NSDictionary *all)
+{
+    [constants(values) setDictionary:all];
+}
+
 @implementation MTLFunctionConstantValues (FinchValues)
 - (void)setConstantValue:(const void *)value type:(MTLDataType)type atIndex:(NSUInteger)index
 {
