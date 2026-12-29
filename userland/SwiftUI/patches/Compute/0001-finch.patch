@@ -21,6 +21,41 @@ index 6584196..529911f 100644
          )
      }
  }
+diff --git a/Sources/ComputeCxx/Attribute/AttributeID/WeakAttributeID.cpp b/Sources/ComputeCxx/Attribute/AttributeID/WeakAttributeID.cpp
+index f22a517..976cb05 100644
+--- a/Sources/ComputeCxx/Attribute/AttributeID/WeakAttributeID.cpp
++++ b/Sources/ComputeCxx/Attribute/AttributeID/WeakAttributeID.cpp
+@@ -17,6 +17,15 @@ bool WeakAttributeID::expired() const {
+     return true;
+ }
+ 
++bool WeakAttributeID::released() const {
++    if (!_identifier || _identifier.is_nil()) {
++        return true;
++    }
++    uint64_t raw_page_seed = data::table::shared().raw_page_seed(_identifier.page_ptr());
++    return !(raw_page_seed & 0xff00000000) ||
++           data::zone::info::from_raw_value(uint32_t(raw_page_seed)).zone_id() != _seed;
++}
++
+ const AttributeID WeakAttributeID::evaluate() const {
+     return _identifier && !expired() ? _identifier : AttributeID(IAGAttributeNil);
+ };
+diff --git a/Sources/ComputeCxx/Attribute/AttributeID/WeakAttributeID.h b/Sources/ComputeCxx/Attribute/AttributeID/WeakAttributeID.h
+index 3f41e44..f600d79 100644
+--- a/Sources/ComputeCxx/Attribute/AttributeID/WeakAttributeID.h
++++ b/Sources/ComputeCxx/Attribute/AttributeID/WeakAttributeID.h
+@@ -27,6 +27,10 @@ class WeakAttributeID {
+ 
+     bool expired() const;
+ 
++    /// Whether the attribute's memory is gone. An attribute of a subgraph that is deleted, but
++    /// whose invalidation is deferred, has expired but isn't released: its node and edges remain.
++    bool released() const;
++
+     /// Returns the attribute it is has not expired, otherwise returns the nil
+     /// attribute.
+     const AttributeID evaluate() const;
 diff --git a/Sources/ComputeCxx/Attribute/AttributeType/AttributeType.h b/Sources/ComputeCxx/Attribute/AttributeType/AttributeType.h
 index 81db7ef..0973614 100644
 --- a/Sources/ComputeCxx/Attribute/AttributeType/AttributeType.h
@@ -353,7 +388,7 @@ index 2c20f06..4a9769c 100644
                      bytes_info *remaining_bytes = aligned_next_bytes.get();
                      remaining_bytes->next = _free_bytes;
 diff --git a/Sources/ComputeCxx/Graph/Graph.cpp b/Sources/ComputeCxx/Graph/Graph.cpp
-index 8084e12..7f9680d 100644
+index 8084e12..302ab80 100644
 --- a/Sources/ComputeCxx/Graph/Graph.cpp
 +++ b/Sources/ComputeCxx/Graph/Graph.cpp
 @@ -218,7 +218,8 @@ void Graph::call_main_handler(void *context, void (*body)(void *)) {
@@ -366,6 +401,60 @@ index 8084e12..7f9680d 100644
              auto trampoline = reinterpret_cast<const MainTrampoline *>(arg);
              trampoline->handler(trampoline->context);
          };
+@@ -522,7 +523,7 @@ void Graph::remove_indirect_node(data::ptr<IndirectNode> indirect_node) {
+         return;
+     }
+ 
+-    if (indirect_node->source().expired()) {
++    if (indirect_node->source().released()) {
+         return;
+     }
+ 
+@@ -556,7 +557,7 @@ void Graph::remove_indirect_node(data::ptr<IndirectNode> indirect_node) {
+                 }
+                 break;
+             } else {
+-                if (source_indirect_node->source().expired()) {
++                if (source_indirect_node->source().released()) {
+                     break;
+                 }
+ 
+@@ -568,9 +569,24 @@ void Graph::remove_indirect_node(data::ptr<IndirectNode> indirect_node) {
+     }
+ }
+ 
++/// The attribute that has the output edge for an input: through indirect attributes, also to a
++/// subgraph that is deleted but not invalidated yet. That one's edges must go now, or they would
++/// lead to released memory when its turn comes.
++static AttributeID edge_source(AttributeID input) {
++    while (auto indirect_node = input.get_indirect_node()) {
++        if (indirect_node->is_mutable()) {
++            break;
++        }
++        if (indirect_node->source().released()) {
++            return AttributeID(IAGAttributeNil);
++        }
++        input = indirect_node->source().identifier();
++    }
++    return input;
++}
++
+ void Graph::remove_removed_input(AttributeID attribute, AttributeID input) {
+-    auto resolved_input =
+-        input.resolve(TraversalOptions::SkipMutableReference | TraversalOptions::EvaluateWeakReferences).attribute();
++    auto resolved_input = edge_source(input);
+     if (auto input_node = resolved_input.get_node()) {
+         if (!resolved_input.subgraph()->is_invalidated()) {
+             remove_output_edge(input_node, attribute);
+@@ -765,7 +781,7 @@ void Graph::add_input_dependencies(AttributeID attribute, AttributeID input) {
+ }
+ 
+ void Graph::remove_input_dependencies(AttributeID attribute, AttributeID input) {
+-    auto resolved_input = input.resolve(TraversalOptions::SkipMutableReference).attribute();
++    auto resolved_input = edge_source(input);
+     if (auto input_node = resolved_input.get_node()) {
+         remove_output_edge(input_node, attribute);
+     } else if (auto input_indirect_node = resolved_input.get_indirect_node()) {
 diff --git a/Sources/ComputeCxx/Graph/IAGGraph.cpp b/Sources/ComputeCxx/Graph/IAGGraph.cpp
 index e56d067..8d2ad8e 100644
 --- a/Sources/ComputeCxx/Graph/IAGGraph.cpp
@@ -690,35 +779,3 @@ index fdf4588..a2dc401 100644
                                            const void *trampoline, const void *_Nullable context IAG_SWIFT_CONTEXT)
      IAG_SWIFT_CC(swift);
  
-diff --git a/Sources/ComputeCxx/Swift/SwiftFunction.h b/Sources/ComputeCxx/Swift/SwiftFunction.h
-new file mode 100644
-index 0000000..6ad7285
---- /dev/null
-+++ b/Sources/ComputeCxx/Swift/SwiftFunction.h
-@@ -0,0 +1,26 @@
-+#pragma once
-+
-+#if __has_include(<ptrauth.h>)
-+#include <ptrauth.h>
-+#endif
-+
-+namespace IAG {
-+namespace swift {
-+
-+// A Swift closure's function pointer, as C++ calls it. On arm64e Swift signs a closure's
-+// function pointer with a discriminator of the closure's Swift type, which a C++ function
-+// pointer type can't name; it is re-signed as a plain function pointer.
-+template <typename Function> inline Function function(Function f) {
-+#if __has_feature(ptrauth_calls)
-+    if (f == nullptr) {
-+        return f;
-+    }
-+    return (Function)ptrauth_sign_unauthenticated(ptrauth_strip((void *)f, ptrauth_key_function_pointer),
-+                                                  ptrauth_key_function_pointer, 0);
-+#else
-+    return f;
-+#endif
-+}
-+
-+} // namespace swift
-+} // namespace IAG

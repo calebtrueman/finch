@@ -382,6 +382,26 @@ for name in "${EXPECT[@]}"; do
     fi
 done
 
+# Once more with every allocation on pages of its own, which go when it's freed: Compute's
+# subgraphs are freed in an order that few views have, and what was read afterwards seldom shows.
+if want swiftui-containers-test; then
+    if [[ ! -x "${B}/finch-swiftui-containers-test" ]]; then
+        report "swiftui-containers-test (guarded)" "not built"
+        skip=$((skip + 1))
+    else
+        DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib DYLD_FRAMEWORK_PATH="${FW}" DYLD_LIBRARY_PATH="${LIBS}" FINCH_FONT_DIRS="${R}/Fonts" \
+            "${B}/finch-swiftui-containers-test" userland/tests/swiftui-containers.pixels > "${TMP}/finch" 2> "${TMP}/finch.err"
+        finch_status=$?
+        if [[ "${finch_status}" -eq 0 ]]; then
+            report "swiftui-containers-test (guarded)" "ok (no freed memory read)"
+            count_pass
+        else
+            report "swiftui-containers-test (guarded)" "FAILED (exit ${finch_status})"
+            count_fail
+        fi
+    fi
+fi
+
 for entry in "${FINCH_ONLY[@]}"; do
     name="${entry%%|*}"
     args="${entry#*|}"

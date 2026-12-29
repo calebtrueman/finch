@@ -558,3 +558,8 @@ QuartzCore draws layers through CoreGraphics, and AppKit is Finch's own.
     view's reader looking for a number finds the app's view.
   - An enum's payload that isn't at the start of its type was compared at twice its offset
     (Compute's layout descriptors), which read past it: lists crashed now and then.
+- 2026-12-28, freed memory read when a view goes: a part of Compute's graph whose removal waits is
+  marked deleted already, and what refers to it weakly counts as expired. When another part that read
+  from it went first, its edge wasn't found through such a reference and stayed, leading to a freed
+  subgraph (`swiftui-containers-test` crashed in the VM). Edges are now followed until the memory is
+  really gone. The host suite runs that test a second time with guard malloc, which shows it at once.
