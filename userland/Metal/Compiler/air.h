@@ -9,6 +9,6 @@ std::vector<const clang::FunctionDecl *> pipelineFunctions(clang::ASTContext &co
 // Says what's wrong with the parameters and results of vertex, fragment and kernel functions.
 void checkFunctions(clang::ASTContext &context);
 // Changes the module Clang has made into AIR, optimized; answers its vertex, fragment and kernel functions.
-std::vector<Function> makeAIR(clang::ASTContext &context, clang::CodeGenerator &generator);
+std::vector<Function> makeAIR(clang::ASTContext &context, clang::CodeGenerator &generator, const Options &options, std::string &undefined);
 }
 #endif

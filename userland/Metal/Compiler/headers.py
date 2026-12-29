@@ -349,7 +349,7 @@ w('namespace fast { using metal::dot; using metal::length_squared; using metal::
 w('namespace precise { using metal::dot; using metal::length_squared; using metal::length; using metal::distance; using metal::distance_squared; using metal::normalize; using metal::cross; }')
 
 # --- matrices ---
-w('template <typename T, int C, int R> struct matrix {\n    vec<T, R> columns[C];\n    constexpr matrix() thread = default; constexpr METAL_INTERNAL matrix() constant : columns{} {}')
+w('template <typename T, int C, int R, typename = void> struct matrix {\n    vec<T, R> columns[C];\n    constexpr matrix() thread = default; constexpr METAL_INTERNAL matrix() constant : columns{} {}')
 w('''    explicit constexpr METAL_INTERNAL matrix(T x) thread : columns{} { for (int i = 0; i < (C < R ? C : R); i++) columns[i][i] = x; }
     template <typename... A, typename = enable_if_t<sizeof...(A) + 2 == C && (is_convertible<A, vec<T, R>>::value && ...)>>
     constexpr METAL_INTERNAL matrix(vec<T, R> a, vec<T, R> b, A... rest) thread : columns{a, b, vec<T, R>(rest)...} {}
@@ -597,7 +597,7 @@ for x in SHAPES:
     arrlast = ', uint array' if x.array else ''
     offp = f', {x.offset} offset = {x.offset}(0)' if x.offset and x.dims > 1 else ''
     offv = ('true, offset, ' if x.dims > 1 else 'false, 0, ') if x.offset else ''
-    body = [f'template <typename T, access A = {default}, memory_coherence C = memory_coherence_threadgroup> struct {n} {{\n    device __{x.air}_t *__t;\n    typedef __texel<T> __o;']
+    body = [f'template <typename T, access A = {default}, memory_coherence C = memory_coherence_threadgroup, typename = void> struct {n} {{\n    device __{x.air}_t *__t;\n    typedef __texel<T> __o;']
     head = '    METAL_INTERNAL '
     if x.sampled:
         def sample(name, extra_p, extra_v, opts):

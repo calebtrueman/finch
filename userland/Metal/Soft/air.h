@@ -60,7 +60,7 @@ struct Block { std::vector<Value *> instructions; };
 struct Function {
     std::string name;
     Type *type = nullptr;
-    bool declared = false;
+    bool declared = false, exported = false;     // (exported: other modules may call it by its name)
     std::vector<Value *> arguments;
     std::vector<Block> blocks;
 };

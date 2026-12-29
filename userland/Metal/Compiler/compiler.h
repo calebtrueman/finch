@@ -14,12 +14,16 @@ struct Options {
     unsigned math = 2;                           // MTLMathMode: safe, relaxed, fast
     bool precise = false;                        // MTLMathFloatingPointFunctionsPrecise
     std::vector<std::string> macros;             // NAME=VALUE
+    bool dynamic = false;                        // a library that others are linked with
+    std::string installName;                     // what they find it by
+    std::vector<std::string> uses, symbols;      // the install names of libraries this one is linked with, and what they have
 };
-struct Function { std::string name; unsigned type; };   // MTLFunctionType's order from 0
+struct Function { std::string name; unsigned type; };   // as libraries have it: vertex, fragment, kernel, one others may call by its name, [[visible]]
 struct Output {
     bool compiled = false;
     std::string messages;
     std::vector<Function> functions;
+    std::string undefined;                       // what's called and isn't anywhere, as the linker says it
     std::string bitcode;                         // one module with all the functions
     std::string text;                            // it as text, when asked for
 };
@@ -27,7 +31,7 @@ struct Output {
 using Headers = std::vector<std::pair<std::string, std::string>>;
 Output compile(const std::string &source, const Options &options, const Headers &headers, bool wantsText);
 // A .metallib of what came out.
-std::string library(const Output &output);
+std::string library(const Output &output, const Options &options);
 
 }
 #endif

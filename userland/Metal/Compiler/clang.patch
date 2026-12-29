@@ -275,6 +275,26 @@ index e892c159..1650f6db 100644
  
      // Handle 'l' flag
      case LengthModifier::AsLong: // or AsWideChar
+diff --git a/clang/lib/AST/ItaniumMangle.cpp b/clang/lib/AST/ItaniumMangle.cpp
+index f84ccefd..18a00526 100644
+--- a/clang/lib/AST/ItaniumMangle.cpp
++++ b/clang/lib/AST/ItaniumMangle.cpp
+@@ -2754,7 +2754,14 @@ void CXXNameMangler::mangleQualifiers(Qualifiers Quals, const DependentAddressSp
+     SmallString<64> ASString;
+     LangAS AS = Quals.getAddressSpace();
+ 
+-    if (Context.getASTContext().addressSpaceMapManglingFor(AS)) {
++    if (Context.getASTContext().getLangOpts().Metal &&
++        (AS == LangAS::opencl_global || AS == LangAS::opencl_constant ||
++         AS == LangAS::opencl_local)) {
++      // (as in the libraries of Apple's compiler)
++      ASString = AS == LangAS::opencl_global     ? "MTLdevice"
++                 : AS == LangAS::opencl_constant ? "MTLconstant"
++                                                 : "MTLthreadgroup";
++    } else if (Context.getASTContext().addressSpaceMapManglingFor(AS)) {
+       //  <target-addrspace> ::= "AS" <address-space-number>
+       unsigned TargetAS = Context.getASTContext().getTargetAddressSpace(AS);
+       if (TargetAS != 0 ||
 diff --git a/clang/lib/AST/PrintfFormatString.cpp b/clang/lib/AST/PrintfFormatString.cpp
 index 2181591b..280ad8f3 100644
 --- a/clang/lib/AST/PrintfFormatString.cpp
@@ -623,26 +643,31 @@ index ed11dc2b..0792ab78 100644
      virtual void anchor();
  
 diff --git a/clang/lib/CodeGen/Targets/SPIR.cpp b/clang/lib/CodeGen/Targets/SPIR.cpp
-index 5c75e985..a4d6a4d0 100644
+index 5c75e985..62871e3a 100644
 --- a/clang/lib/CodeGen/Targets/SPIR.cpp
 +++ b/clang/lib/CodeGen/Targets/SPIR.cpp
-@@ -22,6 +22,21 @@ class CommonSPIRABIInfo : public DefaultABIInfo {
+@@ -22,6 +22,26 @@ class CommonSPIRABIInfo : public DefaultABIInfo {
  public:
    CommonSPIRABIInfo(CodeGenTypes &CGT) : DefaultABIInfo(CGT) { setCCs(); }
  
-+  // Metal: AIR's functions return structures as values, which the header marks
-+  // with an annotation. All others are passed and returned in memory.
++  // Metal: as AIR has it, in functions of its own and between libraries. A
++  // structure's members (an array as it is) are arguments of their own, and
++  // what's returned is a value.
 +  void computeInfo(CGFunctionInfo &FI) const override {
-+    if (getContext().getLangOpts().Metal)
-+      if (const RecordDecl *RD = QualType(FI.getReturnType())->getAsRecordDecl();
-+          RD && RD->hasAttr<AnnotateAttr>()) {
-+        FI.getReturnInfo() = ABIArgInfo::getDirect(
-+            CGT.ConvertType(FI.getReturnType()), 0, nullptr, false);
-+        for (auto &I : FI.arguments())
-+          I.info = classifyArgumentType(I.type);
-+        return;
-+      }
-+    DefaultABIInfo::computeInfo(FI);
++    if (!getContext().getLangOpts().Metal)
++      return DefaultABIInfo::computeInfo(FI);
++    auto Whole = [&](QualType Ty) {
++      return isAggregateTypeForABI(Ty) && !getRecordArgABI(Ty, getCXXABI()) &&
++             !isEmptyRecord(getContext(), Ty, true);
++    };
++    QualType RetTy = FI.getReturnType();
++    FI.getReturnInfo() = Whole(RetTy)
++                             ? ABIArgInfo::getDirect(CGT.ConvertType(RetTy), 0,
++                                                     nullptr, false)
++                             : classifyReturnType(RetTy);
++    for (auto &I : FI.arguments())
++      I.info = Whole(I.type) ? ABIArgInfo::getDirect(CGT.ConvertType(I.type))
++                             : classifyArgumentType(I.type);
 +  }
 +
  private:

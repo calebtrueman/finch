@@ -2837,3 +2837,12 @@ all: $(OUT)/finch-coreimage-barcode-test
 $(OUT)/finch-coreimage-barcode-test: coreimage-barcode-test.m coreimage-barcode-cases.inc coreimage-barcode-descriptors.inc
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework CoreImage -framework CoreGraphics -framework Foundation
+
+$(OUT)/metal-dynamic-test-lib.metallib: metal-dynamic-test-lib.metal
+	@mkdir -p $(OUT)
+	xcrun -sdk macosx metal -std=metal4.0 -mmacosx-version-min=26.0 -dynamiclib -install_name @loader_path/lib.metallib -o $@ $<
+$(OUT)/metal-dynamic-test-use.metallib: metal-dynamic-test-use.metal $(OUT)/metal-dynamic-test-lib.metallib
+	xcrun -sdk macosx metal -std=metal4.0 -mmacosx-version-min=26.0 -o $@ $^
+all: $(OUT)/finch-metal-dynamic-test
+$(OUT)/finch-metal-dynamic-test: metal-dynamic-test.m metal-device.h $(OUT)/metal-dynamic-test-lib.metallib $(OUT)/metal-dynamic-test-use.metallib
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -sectcreate __DATA lib $(OUT)/metal-dynamic-test-lib.metallib -sectcreate __DATA use $(OUT)/metal-dynamic-test-use.metallib -framework Metal -framework Foundation

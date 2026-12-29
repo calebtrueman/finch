@@ -26,7 +26,7 @@ format_name(unsigned format)
     return MTLPixelFormatGetName((MTLPixelFormat)format);
 }
 static FinchMTLProgram *
-program(id<MTLFunction> function, MTLFunctionType type, NSString *name, NSError **error)
+program(id<MTLFunction> function, MTLFunctionType type, NSString *name, NSArray *libraries, NSError **error)
 {
     FinchMTLFunction *f = (FinchMTLFunction *)function;
     if (f->_type != type) {
@@ -34,7 +34,7 @@ program(id<MTLFunction> function, MTLFunctionType type, NSString *name, NSError 
             *error = FinchMTLError(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported, [NSString stringWithFormat:@"the function %@ isn't a %@ function", f->_name, name]);
         return nil;
     }
-    SoftProgram *p = [f newProgram:error];
+    SoftProgram *p = [f newProgramWithLibraries:libraries error:error];
     if (!p)
         return nil;
     FinchMTLProgram *made = [[FinchMTLProgram alloc] init];
@@ -57,9 +57,9 @@ program(id<MTLFunction> function, MTLFunctionType type, NSString *name, NSError 
             *error = FinchMTLError(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported, wrong);
         return nil;
     }
-    if (!(_vertex = program(d.vertexFunction, MTLFunctionTypeVertex, @"vertex", error)))
+    if (!(_vertex = program(d.vertexFunction, MTLFunctionTypeVertex, @"vertex", d.vertexPreloadedLibraries, error)))
         return nil;
-    if (d.fragmentFunction && !(_fragment = program(d.fragmentFunction, MTLFunctionTypeFragment, @"fragment", error)))
+    if (d.fragmentFunction && !(_fragment = program(d.fragmentFunction, MTLFunctionTypeFragment, @"fragment", d.fragmentPreloadedLibraries, error)))
         return nil;
     SoftPipelineInfo info = {.vertex = _vertex->_program, .fragment = _fragment ? _fragment->_program : NULL};
     _samples = MAX(d.rasterSampleCount, 1u);

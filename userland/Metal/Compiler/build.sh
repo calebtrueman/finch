@@ -9,6 +9,9 @@ CLANG="${ROOT}/build/metal-clang"
 OBJ="${ROOT}/build/obj/metal-compiler"
 OUT="${ROOT}/build/userland/metal-compiler/MTLCompilerService.xpc"
 [[ -d "${CLANG}/lib" ]] || ../clang.sh
+# (libraries built with another clang.patch pass arguments otherwise than air.cpp takes them)
+[[ "$(cut -d' ' -f2 "${CLANG}/COMMIT")" == "$(shasum -a 256 < clang.patch | cut -c1-16)" ]] ||
+    { echo "build/metal-clang was built with another clang.patch: run userland/Metal/clang.sh again" >&2; exit 1; }
 mkdir -p "${OBJ}" "${OUT}/Contents/MacOS" "${OUT}/Contents/Resources"
 FLAGS=(-arch arm64e -mmacosx-version-min=26.0 -isysroot "$(xcrun --sdk macosx --show-sdk-path)")
 for f in air compiler main; do

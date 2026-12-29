@@ -22,7 +22,7 @@
             *error = FinchMTLError(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported, wrong);
         return nil;
     }
-    SoftProgram *p = [f newProgram:error];
+    SoftProgram *p = [f newProgramWithLibraries:[d.preloadedLibraries ?: @[] arrayByAddingObjectsFromArray:d.insertLibraries ?: @[]] error:error];
     if (!p)
         return nil;
     if (!(self = [super init]))

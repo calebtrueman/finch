@@ -31,7 +31,7 @@ namespace {
 
 class Consumer : public SemaConsumer {
 public:
-    Consumer(CodeGenerator &generator, Output &out, bool wantsText) : generator(generator), out(out), wantsText(wantsText) {}
+    Consumer(CodeGenerator &generator, const Options &options, Output &out, bool wantsText) : generator(generator), options(options), out(out), wantsText(wantsText) {}
     // Constants worked out from function constants are made even when only an attribute asks for them, which code generation doesn't see.
     bool HandleTopLevelDecl(DeclGroupRef group) override
     {
@@ -44,8 +44,8 @@ public:
             for (const ParmVarDecl *p : f->parameters()) complete(p->getType(), p->getLocation());
         checkFunctions(context);
         if (context.getDiagnostics().hasErrorOccurred() || !generator.GetModule()) return;
-        out.functions = makeAIR(context, generator);
-        if (context.getDiagnostics().hasErrorOccurred()) return;
+        out.functions = makeAIR(context, generator, options, out.undefined);
+        if (context.getDiagnostics().hasErrorOccurred() || !out.undefined.empty()) return;
         llvm::Module &m = *generator.GetModule();
         if (wantsText) {
             llvm::raw_string_ostream s(out.text);
@@ -79,23 +79,25 @@ private:
     Sema *sema = nullptr;
     std::set<void *> seen;
     CodeGenerator &generator;
+    const Options &options;
     Output &out;
     bool wantsText;
 };
 
 class Action : public ASTFrontendAction {
 public:
-    Action(Output &out, bool wantsText) : out(out), wantsText(wantsText) {}
+    Action(const Options &options, Output &out, bool wantsText) : options(options), out(out), wantsText(wantsText) {}
     std::unique_ptr<ASTConsumer> CreateASTConsumer(CompilerInstance &ci, StringRef name) override
     {
         auto *generator = CreateLLVMCodeGen(ci.getDiagnostics(), name, &ci.getVirtualFileSystem(), ci.getHeaderSearchOpts(), ci.getPreprocessorOpts(), ci.getCodeGenOpts(), context);
         std::vector<std::unique_ptr<ASTConsumer>> both;
         both.emplace_back(generator);
-        both.emplace_back(new Consumer(*generator, out, wantsText));
+        both.emplace_back(new Consumer(*generator, options, out, wantsText));
         return std::make_unique<MultiplexConsumer>(std::move(both));
     }
 private:
     llvm::LLVMContext context;
+    const Options &options;
     Output &out;
     bool wantsText;
 };
@@ -178,14 +180,15 @@ compile(const std::string &source, const Options &options, const Headers &header
         for (size_t i = 1; i < all.size(); i++) messages << "error: error reading '" << all[i] << "'\n", unread = true;
     }
 
-    Action action(out, wantsText);
+    Action action(options, out, wantsText);
     if (!ci.ExecuteAction(action) || ci.getDiagnostics().hasErrorOccurred() || unread) out.compiled = false;
+    messages << out.undefined;
     return out;
 }
 
 // The file's form is what MTLSoftLibrary.m reads: a header, a list of functions, and modules (here one for all).
 std::string
-library(const Output &output)
+library(const Output &output, const Options &options)
 {
     std::string list, file(0x58, 0);
     auto put = [](std::string &s, uint64_t v, unsigned bytes) { for (unsigned i = 0; i < bytes; i++) s.push_back((char)(v >> (i * 8))); };
@@ -202,11 +205,19 @@ library(const Output &output)
     }
     auto set = [&](size_t at, uint64_t v) { for (unsigned i = 0; i < 8; i++) file[at + i] = (char)(v >> (i * 8)); };
     file.replace(0, 4, "MTLB");
-    uint64_t bitcode = (file.size() + list.size() + 15) & ~15ull;
-    set(0x10, bitcode + output.bitcode.size()), set(0x18, file.size()), set(0x20, list.size()), set(0x48, bitcode), set(0x50, output.bitcode.size());
+    // (after the list, where what's said of the whole library is: at the file's end)
+    std::string whole;
+    auto text = [&](const char *name, const std::string &s) { whole += name, put(whole, s.size() + 1, 2), whole += s, whole.push_back(0); };
+    text("NAME", options.installName.empty() ? "default.metallib" : options.installName);
+    for (auto &u : options.uses) text("DYNL", u);
+    whole += "ENDT";
+    uint64_t bitcode = (file.size() + list.size() + 6 + 16 + 4 + 15) & ~15ull;
+    list += "HDYN", put(list, 16, 2), put(list, bitcode + output.bitcode.size(), 8), put(list, whole.size(), 8), list += "ENDT";
+    file[10] = options.dynamic ? 2 : 0;
+    set(0x10, bitcode + output.bitcode.size() + whole.size()), set(0x18, file.size()), set(0x20, list.size() - 26 - 4), set(0x28, file.size() + list.size()), set(0x48, bitcode), set(0x50, output.bitcode.size());
     file += list;
     file.resize(bitcode);
-    return file + output.bitcode;
+    return file + output.bitcode + whole;
 }
 
 }  // namespace msl

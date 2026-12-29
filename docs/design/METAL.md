@@ -104,6 +104,10 @@ itself and is refused. `metal-limits-test` has two such programs among 24 at onc
 - **AIR.** Clang's code generator runs for the `spir64` target, whose address spaces are numbered as AIR's. `Compiler/air.cpp` checks what a pipeline can
   run (types, attributes, places that are taken twice), then wraps each vertex, fragment and kernel function in one that takes
   its arguments as AIR does, optimizes, and writes the metadata that says what each one is.
+- **Dynamic libraries.** Compiled with `libraryType` dynamic, functions that aren't `static` stay visible, by the names Apple's compiler gives them: so libraries
+  of Metal's tools and ones compiled on Finch can call each other's. For that a structure's members are arguments of their own and structures come back as values, as in AIR
+  (`clang.patch`). The library keeps its code as AIR. When a pipeline is made, what its function calls is looked for in the library itself, in `preloadedLibraries`, then in those
+  its own list names, in order and through all that they name, and is put into the program: a call into another library costs nothing extra.
 - **Settings.** Language versions 1.0 to 4.0 (C++14, and C++17 from 4.0), the maths modes, precise or fast functions, and macros, which macOS's service reads as
   a command line: a space ends one.
 - **Building it.** `userland/Metal/clang.sh` builds the parts of Clang it needs, about an hour the first time. Without them
@@ -223,11 +227,12 @@ itself and is refused. `metal-limits-test` has two such programs among 24 at onc
   beside `FinchMTLCreateSoftwareDevice`. It's time on the clock from the buffer's start, without what it waits for events, and ends in the same error.
 - Where three faces of a cube meet a filter takes the texel of the face across x for the one that's missing, as the M4 does, and for formats of fixed point 3/8 of that and 5/16 of each other.
 - `sin`, `cos`, `exp`, `log` and `pow` give the `float` nearest to the true value but for a few in millions. The M4's `sin` may be a bit or two off, so noise functions that multiply it by 43758 differ in a few pixels.
+- `newFunctionWithName:` for a function of a dynamic library gives nil and an error, where macOS's ends the app, and so does loading a library of another kind as a dynamic one.
 - Notes that show a line of the library show Finch's, whose lines and places are its own.
 
 ## What shaders can't use yet
 
-In source, besides what's below: `bias()` in a `constexpr sampler`, and dynamic libraries. Of 1,784 programs from Skia's and SPIRV-Cross's own tests macOS's compiler
+In source, besides what's below: `bias()` in a `constexpr sampler`. Of 1,784 programs from Skia's and SPIRV-Cross's own tests macOS's compiler
 accepts 1,753 and Finch's 1,667 of those (2026-12-27); the other 86 were tessellation (since done), mesh functions and ray tracing.
 The first error is the same for all 29 that both refuse.
 Of the programs both compile, and of every twentieth of Tint's 19,073 test shaders, each function's pipeline is made by both or by
@@ -351,11 +356,11 @@ each compared with the M4's. It isn't in the repository, as it needs Apple's lib
 anisotropic filtering, up to 4/255; directions with x equal to y in cubes, up to 12/255 where rounding decides the texel; and pixels on the line where the M4 cuts
 a triangle, whose function runs there twice with part of the samples each time (`gl_SampleMaskIn`). Chromium and WebKit themselves haven't been run on it.
 
-Of the rest of Mac2, float atomics and cubes that are read and written work too (`metal-mac2-test`). It still lacks MetalPerformanceShaders, mesh functions, ray tracing in
-compute functions and dynamic libraries. MetalFX and device notifications haven't been looked at. Apple7 and up need those and function pointers.
+Of the rest of Mac2, float atomics and cubes that are read and written work too (`metal-mac2-test`). So do dynamic libraries (`metal-dynamic-test`). It still lacks mesh functions,
+ray tracing in compute functions, and what MetalPerformanceShaders needs to be claimed. MetalFX and device notifications haven't been looked at. Apple7 and up need those and function pointers.
 
 Of the single queries, those are answered with yes that `metal-claims-test` or another test shows to work: read-write textures of tier 2, argument buffers of tier 2,
-levels asked for in shaders, interpolants, barycentric coordinates. `supportsRaytracing`, `supportsFunctionPointers`, `supportsDynamicLibraries` and the like say no.
+levels asked for in shaders, interpolants, barycentric coordinates. dynamic libraries, in kernels and in render pipelines. `supportsRaytracing`, `supportsFunctionPointers` and the like say no.
 
 It becomes the default when a family can be claimed honestly and one of these holds: the window server or an app that has no other way needs it, or it is faster
 for pages than drawing without it.
@@ -486,6 +491,8 @@ of MetalPerformanceShaders, without asking, may miss a class.
 - `corevideo-metal-test`: textures over pixel buffers: formats, planes, live memory, how they count as uses of the surface, pools.
 - `metal-common-test`: what the families Common1 and Common2 have and no other test looks at (tables above).
 - `metal-common3-test`: the same for Common3.
+- `metal-dynamic-test`: dynamic libraries from source and from Metal's tools, linked, preloaded, saved, loaded and found by their install names; what's called when several have a name;
+  structures, matrices, textures, samplers and pointers as arguments across them; the errors when one isn't there.
 - `metal-mac2-test`: what ANGLE uses of Mac2 and no other test looks at, float atomics, and cubes that are read and written.
 - `userland/tests/metal-device.h` gives every test its device. This Mac's own GPU, and Apple's compiler, only get the programs listed there, which are compared
   and harmless; anything else, or any of them started with `DYLD_FRAMEWORK_PATH` set to a folder without Finch's Metal or to nothing, ends at once.

@@ -437,6 +437,7 @@ private:
         if (f->type->kind == Type::Pointer) f->type = f->type->element();
         if (!f->type || f->type->kind != Type::Function) throw Error("a function's type is wrong");
         f->declared = r[o + 2];
+        f->exported = !f->declared && r[o + 3] != 3 && r[o + 3] != 9;   // (internal, private)
         if (!f->declared) bodies.push_back(f);
         Value *v = newValue(Value::FunctionRef, pointerTo(0));
         v->function = f;

@@ -160,15 +160,19 @@ NSError *FinchMTLError(NSErrorDomain domain, NSInteger code, NSString *what);
 }
 @end
 
+@class FinchMTLLibrary, FinchMTLDynamicLibrary;
+
 @interface FinchMTLFunction : NSObject <MTLFunction> {
 @public
+    FinchMTLLibrary *_library;
     FinchMTLModule *_module;
     const SoftMeta *_node;       /* what AIR's metadata says of it */
     NSString *_name;
     MTLFunctionType _type;
     NSDictionary *_values;       /* of function constants */
 }
-- (SoftProgram *)newProgram:(NSError **)error;
+/* With what it calls of dynamic libraries': those given first, then the ones its own library was linked with. */
+- (SoftProgram *)newProgramWithLibraries:(NSArray<id<MTLDynamicLibrary>> *)preloaded error:(NSError **)error;
 @end
 
 @interface FinchMTLRenderPipelineState : NSObject <MTLRenderPipelineState> {
@@ -212,8 +216,22 @@ BOOL FinchMTLOnlyBuffers(NSArray *bindings);
 /* Whether a pipeline may be made: not when only what its archives have may be used, and they lack a function (MTLSoftArchive.m). */
 BOOL FinchMTLInArchives(id descriptor, MTLPipelineOption options, NSError **error);
 
-/* A library from what a .metallib file has. */
-id<MTLLibrary> FinchMTLLibraryNew(NSData *data, NSError **error);
+@interface FinchMTLLibrary : NSObject <MTLLibrary>
+/* From what a .metallib file has, and where that is if it's a file. */
+- (instancetype)initWithData:(NSData *)data url:(NSURL *)url error:(NSError **)error;
+@property (readonly) NSData *data;
+@property (readonly) NSURL *url;
+@property (readonly) NSArray<NSString *> *needed;            /* the install names of dynamic libraries */
+@property (readonly) NSArray<FinchMTLModule *> *modules;     /* all; those that can't be read are left out */
+@end
+/* (MTLSoftDynamic.m) */
+@interface FinchMTLDynamicLibrary : NSObject <MTLDynamicLibrary>
+- (instancetype)initWithLibrary:(FinchMTLLibrary *)library error:(NSError **)error;
+@property (readonly) FinchMTLLibrary *library;
+@end
+/* The modules of the libraries a function may call, in the order they're looked in. When one can't be loaded there are
+   none, and the error says which: functions that need nothing of theirs run all the same. */
+NSArray<FinchMTLModule *> *FinchMTLLinkedModules(FinchMTLLibrary *library, NSArray<id<MTLDynamicLibrary>> *preloaded, NSError **error);
 
 /* The buffers, textures and samplers a function takes (with a program: those its constants leave). */
 NSArray *FinchMTLBindings(FinchMTLFunction *function, SoftProgram *program);

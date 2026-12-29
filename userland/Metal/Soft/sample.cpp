@@ -562,7 +562,7 @@ sampleWave(Wave &w, const TextureOp &op, const uint32_t *list, T *d)
     uint64_t texture = sameHandle((const uint64_t *)(w.regs + list[op.texture]), w.mask), sampler = sameHandle((const uint64_t *)(w.regs + list[op.sampler]), w.mask);
     if (!texture || !sampler) return false;
     const SoftTexture *t = (const SoftTexture *)soft_handle_get(texture, SOFT_HANDLE_TEXTURE);
-    const SoftSampler *s = (const SoftSampler *)soft_handle_get(sampler, SOFT_HANDLE_SAMPLER);
+    const SoftSampler *s = samplerOf(sampler);
     if (!t || !s || !t->base || (t->type != Type2D && t->type != Type2DArray) || t->format->decode || !isReal(*t) || s->anisotropy > 1 || s->reduction ||
         s->s >= ClampToZero || s->t >= ClampToZero || t->level[0].row_bytes >> 31 || (std::is_same_v<T, half> && isLong(t->format->format)))
         return false;
@@ -639,7 +639,7 @@ doSample(Wave &w, const Instr &i)
     for (uint32_t left = w.mask; left; left &= left - 1) {
         uint32_t l = (uint32_t)__builtin_ctz(left);
         if (textures[l] != lastTexture) t = (const SoftTexture *)soft_handle_get(lastTexture = textures[l], SOFT_HANDLE_TEXTURE);
-        if (samplers[l] != lastSampler) s = (const SoftSampler *)soft_handle_get(lastSampler = samplers[l], SOFT_HANDLE_SAMPLER);
+        if (samplers[l] != lastSampler) s = samplerOf(lastSampler = samplers[l]);
         SoftTexel out = {};
         float lod = 0;
         if (t && s && t->base) {

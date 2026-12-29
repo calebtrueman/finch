@@ -1,7 +1,7 @@
-ray tracing 0, function pointers 0, dynamic libraries 0, counters 0
+ray tracing 0, function pointers 0, dynamic libraries 1, counters 0
 a tile pipeline: 0, MTLLibraryErrorDomain 1: Tile render pipelines are not supported on this device
 a mesh pipeline: 0, MTLDeviceErrorDomain 1: The software device doesn't support mesh shaders.
-a dynamic library: 0, MTLBinaryArchiveDomain 5: Device does not support dynamic libraries.
+a dynamic library: 0, MTLBinaryArchiveDomain 5: Expected a library with type MTLLibraryTypeDynamic, found invalid type: null
 a Metal 4 compiler: 0, MTLDeviceErrorDomain 1: Device does not support Metal 4.
 an argument table: 0, MTLDeviceErrorDomain 1: Device does not support Metal 4.
 a Metal 4 queue 0, an acceleration structure 0

@@ -101,11 +101,16 @@ struct Program {
     uint32_t requiredThreads[3] = {0, 0, 0}, maxThreads = 0;
     const Metadata *node = nullptr;
     std::shared_ptr<Module> module;
+    std::vector<std::shared_ptr<Module>> linked;     // the modules of libraries that it uses
     ~Program();
 };
 
-// Throws Error for what can't be run, and says what that is.
-std::unique_ptr<Program> compile(std::shared_ptr<Module> module, const Function *function, const Metadata *node, const FunctionConstants &constants);
+using Modules = std::vector<std::shared_ptr<Module>>;
+// A function calls some that no library has.
+struct Undefined : Error { using Error::Error; };
+// Throws Error for what can't be run, and says what that is. What the function's module only names is looked for in the
+// libraries, the first that has it.
+std::unique_ptr<Program> compile(std::shared_ptr<Module> module, const Function *function, const Metadata *node, const FunctionConstants &constants, const Modules &libraries = {});
 
 // --- running ---
 
@@ -204,5 +209,8 @@ Handler moveHandler(uint32_t size);                          // for the running 
 extern const Handler copyBytes, selectBytes[4], selectSame[4], addressOf, threadgroupAddress, stackAddress, reinterpret, dotF16, dotF32, anyOf, allOf,
     discard, helperThread, copyMemory, fillMemory, signExtend, extractDynamic[4], insertDynamic[4], matrixMultiply[2][2][2] /* what comes out, and what goes in: half, float */,
     sampleCount, samplePlace, interpolateAt, controlPoint, controlPoints, matrixDiagonal16, matrixDiagonal32, matrixLoad16, matrixLoad32, matrixStore16, matrixStore32;
+
+// What a sampler's word stands for: a handle, or with the last bit set what a `constexpr sampler` does, as another library's function was given it. Good until the thread has asked for four others.
+const SoftSampler *samplerOf(uint64_t word);
 
 }  // namespace air

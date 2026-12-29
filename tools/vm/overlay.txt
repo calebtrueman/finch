@@ -382,6 +382,7 @@ build/userland/finch-metal-source-test /usr/local/bin/finch-metal-source-test
 build/userland/finch-metal-claims-test /usr/local/bin/finch-metal-claims-test
 build/userland/finch-metal-common-test /usr/local/bin/finch-metal-common-test
 build/userland/finch-metal-common3-test /usr/local/bin/finch-metal-common3-test
+build/userland/finch-metal-dynamic-test /usr/local/bin/finch-metal-dynamic-test
 build/userland/finch-metal-start-test /usr/local/bin/finch-metal-start-test
 build/userland/finch-metal-files-test /usr/local/bin/finch-metal-files-test
 build/userland/finch-metal-missing-test /usr/local/bin/finch-metal-missing-test

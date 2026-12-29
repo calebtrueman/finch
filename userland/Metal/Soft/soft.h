@@ -131,6 +131,8 @@ void soft_module_free(SoftModule *module);
 /* What's listed under a name ("air.kernel"), or NULL past its end. */
 /* Whether some function asks if a function constant has a value: it can do without. */
 bool soft_module_asks(const SoftModule *module, const SoftMeta *constant);
+/* The names of functions other modules may call; NULL after the last. */
+const char *soft_module_exported(const SoftModule *module, unsigned i);
 const SoftMeta *soft_module_named(const SoftModule *module, const char *name, unsigned i);
 unsigned soft_meta_count(const SoftMeta *node);
 const SoftMeta *soft_meta_at(const SoftMeta *node, unsigned i);   /* or NULL */
@@ -143,7 +145,13 @@ int64_t soft_meta_number(const SoftMeta *node, unsigned i);       /* 0 when that
    the answer is false). NULL, and what's wrong, when there's something it can't run. */
 typedef struct SoftProgram SoftProgram;
 typedef bool (*SoftConstant)(void *context, const char *name, unsigned index, uint8_t value[32]);
-SoftProgram *soft_program_new(SoftModule *module, const SoftMeta *function, SoftConstant constant, void *context, char *error, size_t error_size);
+/* Functions the module only names are looked for in libraries, in their order. Answers whether any is missing everywhere. */
+typedef struct SoftLinks {
+    SoftModule *const *modules;
+    unsigned count;
+    bool undefined;              /* (written) */
+} SoftLinks;
+SoftProgram *soft_program_new(SoftModule *module, const SoftMeta *function, SoftConstant constant, void *context, SoftLinks *links, char *error, size_t error_size);
 void soft_program_free(SoftProgram *program);
 /* Whether a parameter is there: those that depend on a function constant may not be. */
 bool soft_program_has_argument(const SoftProgram *program, unsigned i);

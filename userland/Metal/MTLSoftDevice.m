@@ -154,8 +154,8 @@ FinchMTLUnsupported(NSString *what)
 - (BOOL)supportsVertexAmplificationCount:(NSUInteger)count { return count == 1; }
 - (BOOL)supportsCounterSampling:(MTLCounterSamplingPoint)point { return NO; }
 - (NSArray<id<MTLCounterSet>> *)counterSets { return nil; }
-- (BOOL)supportsDynamicLibraries { return NO; }
-- (BOOL)supportsRenderDynamicLibraries { return NO; }
+- (BOOL)supportsDynamicLibraries { return YES; }
+- (BOOL)supportsRenderDynamicLibraries { return YES; }
 - (NSUInteger)sparseTileSizeInBytes { return 0; }
 - (NSUInteger)sparseTileSizeInBytesForSparsePageSize:(MTLSparsePageSize)size { return 0; }
 - (BOOL)supportsPlacementSparse { return NO; }
@@ -257,13 +257,6 @@ FinchMTLUnsupported(NSString *what)
 {
     UNSUPPORTED(@"counter sampling");
 }
-/* (The archives' domain is what Metal says here.) */
-#define NO_DYNAMIC_LIBRARIES(error) \
-    if (error)                      \
-        *error = FinchMTLError(MTLBinaryArchiveDomain, (NSInteger)MTLDynamicLibraryErrorUnsupported, @"Device does not support dynamic libraries."); \
-    return nil
-- (id<MTLDynamicLibrary>)newDynamicLibrary:(id<MTLLibrary>)library error:(NSError **)error { NO_DYNAMIC_LIBRARIES(error); }
-- (id<MTLDynamicLibrary>)newDynamicLibraryWithURL:(NSURL *)url error:(NSError **)error { NO_DYNAMIC_LIBRARIES(error); }
 - (id<MTLIOFileHandle>)newIOFileHandleWithURL:(NSURL *)url error:(NSError **)error { return FinchMTLFileNew(url, NO, 0, error); }
 - (id<MTLIOFileHandle>)newIOFileHandleWithURL:(NSURL *)url compressionMethod:(MTLIOCompressionMethod)method error:(NSError **)error
 {

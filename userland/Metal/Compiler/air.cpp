@@ -445,9 +445,11 @@ struct Input {
 
 class Builder {
 public:
-    Builder(ASTContext &c, CodeGenerator &g) : c(c), g(g), m(*g.GetModule()), x(m.getContext()), n(x), mangler(c.createMangleContext()) {}
+    Builder(ASTContext &c, CodeGenerator &g, const Options &options) : options(options), c(c), g(g), m(*g.GetModule()), x(m.getContext()), n(x), mangler(c.createMangleContext()) {}
     std::vector<Function> run();
+    std::string undefined;
 private:
+    const Options &options;
     ASTContext &c;
     CodeGenerator &g;
     llvm::Module &m;
@@ -458,7 +460,7 @@ private:
         const FunctionDecl *decl;
         std::string name;
         unsigned stage;
-        llvm::Function *function;
+        llvm::Function *function, *body;
         std::vector<std::pair<List, const VarDecl *>> outputs;       // (with a function constant each depends on)
         List extras;
         std::vector<Input> inputs;
@@ -525,7 +527,62 @@ private:
     void output(Entry &e, const FieldDecl *f, QualType t, int64_t &color);
     void convert();
     void samplers();
+    std::vector<llvm::Function *> exported;
+    std::map<llvm::Function *, const FunctionDecl *> nameVisible(const DeclContext *in);
+    void link(const std::set<llvm::GlobalValue *> &bodies);
 };
+
+// [[visible]] functions have the names the source gives them, here and in what calls them from elsewhere.
+std::map<llvm::Function *, const FunctionDecl *>
+Builder::nameVisible(const DeclContext *in)
+{
+    std::map<llvm::Function *, const FunctionDecl *> all;
+    for (const Decl *d : in->decls()) {
+        if (auto *s = dyn_cast<NamespaceDecl>(d); s ? s->getName() != "metal" && s->getName() != "simd" : isa<LinkageSpecDecl>(d)) all.merge(nameVisible(cast<DeclContext>(d)));
+        auto *f = dyn_cast<FunctionDecl>(d);
+        if (!f || f->isDependentContext() || !attribute(f, "msl.visible")) continue;
+        llvm::SmallString<64> name;
+        llvm::raw_svector_ostream o(name);
+        mangler->mangleName(GlobalDecl(f), o);
+        auto *made = m.getFunction(name);
+        if (!made) continue;
+        made->setName(nameOf(f));
+        all[made] = f->getDefinition() ? f->getDefinition() : f;
+    }
+    return all;
+}
+
+// What a linker looks for: each name that is called and has no body must be in one of the libraries given.
+void
+Builder::link(const std::set<llvm::GlobalValue *> &bodies)
+{
+    std::map<std::string, std::set<std::string>> missing;
+    for (auto &f : m) {
+        std::string name = f.getName().str();
+        bool ours = StringRef(name).starts_with("air.") || StringRef(name).starts_with("llvm.") || StringRef(name).starts_with("___metal") || StringRef(name).starts_with("finch.") || StringRef(name).ends_with(".MTL_CONTROL_POINT_FN");
+        if (!f.isDeclaration() || f.use_empty() || ours || std::find(options.symbols.begin(), options.symbols.end(), name) != options.symbols.end()) continue;
+        std::set<llvm::Function *> seen;
+        std::vector<llvm::Function *> from{&f};
+        while (!from.empty()) {
+            auto *one = from.back();
+            from.pop_back();
+            for (auto *u : one->users()) {
+                auto *i = dyn_cast<llvm::Instruction>(u);
+                auto *user = i ? i->getFunction() : nullptr;
+                if (!user || !seen.insert(user).second) continue;
+                if (user->hasExternalLinkage() && !bodies.count(user)) missing[name].insert(user->getName().str());
+                else from.push_back(user);
+            }
+        }
+    }
+    if (missing.empty()) return;
+    undefined = "Undefined symbol(s) for architecture 'air64':\n";
+    for (auto &[name, users] : missing) {
+        undefined += "  '" + name + "', referenced from:\n";
+        for (auto &u : users) undefined += "      " + u + " in program_object_0\n";
+    }
+    undefined += "error: symbol(s) not found for target 'air64-apple-macosx26.4.0'\n";
+}
 
 void
 Builder::find(const DeclContext *in)
@@ -902,12 +959,11 @@ Builder::wrap(Entry &e)
     b.setFastMathFlags({});
     // (parameters as the function takes them: a place for the result, then values, or places for what's passed whole)
     std::vector<llvm::Value *> call;
-    unsigned skip = 0;
     llvm::AllocaInst *room = nullptr;
     if (callee->hasStructRetAttr()) {
         room = b.CreateAlloca(memoryType(back));
         room->setAlignment(c.getTypeAlignInChars(back).getAsAlign());
-        call.push_back(room), skip = 1;
+        call.push_back(room);
     }
     std::vector<llvm::Value *> places(f->getNumParams());
     for (unsigned i = 0; i < f->getNumParams(); i++) {
@@ -931,14 +987,19 @@ Builder::wrap(Entry &e)
             b.CreateAlignedStore(a, to, llvm::commonAlignment(c.getTypeAlignInChars(f->getParamDecl(v.parameter)->getType()).getAsAlign(), v.offset));
         }
     }
+    // (a structure's members are arguments of their own, as clang.patch has it, unless it has to be copied by its own code or is empty)
     auto *type = callee->getFunctionType();
     for (unsigned i = 0; i < f->getNumParams(); i++) {
-        llvm::Value *v = values[i] ? values[i] : places[i];
-        unsigned at = i + skip;
-        if (at >= type->getNumParams()) { bad(f->getLocation(), "the function's parameters aren't as they were expected"); return; }
-        if (!values[i] && !callee->hasParamAttribute(at, llvm::Attribute::ByVal) && !type->getParamType(at)->isPointerTy()) v = b.CreateLoad(type->getParamType(at), v);
-        call.push_back(v);
+        auto *structure = values[i] ? nullptr : dyn_cast<llvm::StructType>(memoryType(f->getParamDecl(i)->getType()));
+        auto *record = f->getParamDecl(i)->getType()->getAsCXXRecordDecl();
+        unsigned at = (unsigned)call.size();
+        if (structure && record && record->canPassInRegisters() && !(at < type->getNumParams() && callee->hasParamAttribute(at, llvm::Attribute::ByVal)))
+            for (unsigned k = 0; k < structure->getNumElements(); k++) call.push_back(b.CreateLoad(structure->getElementType(k), b.CreateStructGEP(structure, places[i], k)));
+        else call.push_back(values[i] ? values[i] : places[i]);
     }
+    bool fits = call.size() == type->getNumParams();
+    for (unsigned i = 0; fits && i < call.size(); i++) fits = call[i]->getType() == type->getParamType(i);
+    if (!fits) { bad(f->getLocation(), "the function's parameters aren't as they were expected"); return; }
     auto *made = b.CreateCall(callee, call);
     made->setCallingConv(callee->getCallingConv());
     made->setAttributes(callee->getAttributes());
@@ -959,7 +1020,7 @@ Builder::wrap(Entry &e)
         }
         b.CreateRet(all);
     }
-    e.function = wrapper;
+    e.function = wrapper, e.body = callee;
 
     if (auto *a = attribute(f, "msl.patch")) {
         List w{n.s("air.patch"), n.s(text(a, 0))};
@@ -1043,12 +1104,17 @@ Builder::run()
     find(c.getTranslationUnitDecl());
     std::vector<std::pair<const FunctionDecl *, unsigned>> all;
     functions(c.getTranslationUnitDecl(), all);
-    for (auto &[f, stage] : all) entries.push_back({f, nameOf(f), stage, nullptr, {}, {}, {}});
+    for (auto &[f, stage] : all) entries.push_back({f, nameOf(f), stage, nullptr, nullptr, {}, {}, {}});
+    auto visible = nameVisible(c.getTranslationUnitDecl());
     for (auto &e : entries) wrap(e);
     controlPoints();
     if (c.getDiagnostics().hasErrorOccurred()) return {};
 
-    std::set<llvm::GlobalValue *> kept;
+    std::set<llvm::GlobalValue *> kept, bodies;
+    for (auto &e : entries) bodies.insert(e.body);
+    link(bodies);
+    if (!undefined.empty()) return {};
+    for (auto v = visible.begin(); v != visible.end();) v = v->first->isDeclaration() ? visible.erase(v) : std::next(v);     // (which may go now)
     auto keep = [&](llvm::GlobalVariable *v) {
         if (!v) return;
         if (!v->hasInitializer()) v->setInitializer(llvm::Constant::getNullValue(v->getValueType()));
@@ -1068,6 +1134,11 @@ Builder::run()
     for (auto &f : m) {
         f.removeFnAttr(llvm::Attribute::NoInline), f.removeFnAttr(llvm::Attribute::OptimizeNone);
         if (f.isDeclaration() || kept.count(&f)) continue;
+        auto shown = visible.find(&f);
+        if (shown != visible.end() || (options.dynamic && !bodies.count(&f) && (f.hasExternalLinkage() || f.hasWeakODRLinkage()))) {
+            f.setLinkage(llvm::GlobalValue::ExternalLinkage), kept.insert(&f), exported.push_back(&f);
+            continue;
+        }
         f.setLinkage(llvm::GlobalValue::InternalLinkage), f.addFnAttr(llvm::Attribute::AlwaysInline);
     }
     convert();
@@ -1085,6 +1156,16 @@ Builder::run()
     samplers();
 
     std::vector<Function> made;
+    for (auto *f : exported) made.push_back({f->getName().str(), visible.count(f) && !options.dynamic ? 4u : 3u});
+    for (auto &[f, decl] : visible) {
+        List outputs, inputs, w{n.s("air.visible_output")};
+        named(w, decl->getReturnType(), nullptr), outputs.push_back(n.node(w));
+        for (auto *p : decl->parameters()) {
+            List i{n.i((int64_t)inputs.size()), n.s("air.visible_input")};
+            named(i, p->getType(), p), inputs.push_back(n.node(i));
+        }
+        m.getOrInsertNamedMetadata("air.visible")->addOperand(n.node({llvm::ConstantAsMetadata::get(f), n.node(outputs), n.node(inputs)}));
+    }
     static const char *stages[] = {"air.vertex", "air.fragment", "air.kernel"};
     for (auto &e : entries) {
         List inputs;
@@ -1150,9 +1231,12 @@ pipelineFunctions(ASTContext &c)
 void checkFunctions(ASTContext &context) { Check(context).run(); }
 
 std::vector<Function>
-makeAIR(ASTContext &context, CodeGenerator &generator)
+makeAIR(ASTContext &context, CodeGenerator &generator, const Options &options, std::string &undefined)
 {
-    return Builder(context, generator).run();
+    Builder b(context, generator, options);
+    auto made = b.run();
+    undefined = b.undefined;
+    return made;
 }
 
 }  // namespace msl

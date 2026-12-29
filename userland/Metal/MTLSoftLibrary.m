@@ -710,12 +710,21 @@ constant_value(void *context, const char *name, unsigned index, uint8_t value[32
     memcpy(value, d.bytes, MIN(d.length, 32u));
     return true;
 }
-- (SoftProgram *)newProgram:(NSError **)error
+- (SoftProgram *)newProgramWithLibraries:(NSArray<id<MTLDynamicLibrary>> *)preloaded error:(NSError **)error
 {
-    char why[256] = "";
-    SoftProgram *p = soft_program_new(_module->_module, _node, constant_value, (__bridge void *)_values, why, sizeof why);
+    char why[4096] = "";
+    NSError *unloaded = nil;
+    NSArray<FinchMTLModule *> *linked = FinchMTLLinkedModules(_library, preloaded, &unloaded);
+    SoftModule *modules[linked.count + 1];
+    SoftLinks links = {modules, 0, false};
+    for (FinchMTLModule *m in linked)
+        modules[links.count++] = m->_module;
+    SoftProgram *p = soft_program_new(_module->_module, _node, constant_value, (__bridge void *)_values, &links, why, sizeof why);
+    if (error && unloaded)
+        *error = unloaded;       /* (also when it isn't needed, as on macOS) */
     if (!p && error)
-        *error = FinchMTLError(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported,
+        *error = links.undefined ? FinchMTLError(MTLDynamicLibraryDomain, (NSInteger)MTLDynamicLibraryErrorDependencyLoadFailure, @(why)) :
+                 FinchMTLError(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported,
                                [NSString stringWithFormat:@"The software device can't run the function %@: %s.", _name, why]);
     return p;
 }
@@ -723,20 +732,14 @@ constant_value(void *context, const char *name, unsigned index, uint8_t value[32
 
 /* --- libraries --- */
 
-@interface FinchMTLLibrary : NSObject <MTLLibrary>
-- (instancetype)initWithData:(NSData *)data error:(NSError **)error;
-@end
-
 @implementation FinchMTLLibrary {
-    NSData *_data;
+    NSMutableArray<NSString *> *_needed;
     NSMutableArray<NSString *> *_names;
     NSMutableDictionary<NSString *, NSArray *> *_functions;    /* a type, and where its bitcode is */
     NSMutableDictionary<NSNumber *, FinchMTLModule *> *_modules;   /* by where they are: several functions may share one */
 }
-@synthesize label = _label;
+@synthesize label = _label, type = _type, installName = _installName, data = _data, url = _url, needed = _needed;
 - (id<MTLDevice>)device { return FinchMTLDevice.shared; }
-- (MTLLibraryType)type { return MTLLibraryTypeExecutable; }
-- (NSString *)installName { return nil; }
 - (NSArray<NSString *> *)functionNames { return _names; }
 
 static uint64_t
@@ -750,7 +753,7 @@ number(NSData *d, uint64_t at, int size)
 
 /* The file: a header with the places of its sections, a list of functions (each a list of tags with a
    size and a value), what's said about them, and their modules. */
-- (instancetype)initWithData:(NSData *)data error:(NSError **)error
+- (instancetype)initWithData:(NSData *)data url:(NSURL *)url error:(NSError **)error
 {
     self = [super init];
     /* (a file for several kinds of device holds a library for each: any with modules of the kind for all) */
@@ -758,12 +761,13 @@ number(NSData *d, uint64_t at, int size)
         for (uint64_t i = 0, n = MIN(number(data, 4, 4), 64u); i < n; i++) {
             uint64_t at = number(data, 8 + i * 24 + 8, 8), size = number(data, 8 + i * 24 + 16, 8);
             if (at < data.length && size <= data.length - at && number(data, at, 4) == 0x424c544d)
-                return [self initWithData:[data subdataWithRange:NSMakeRange(at, size)] error:error];
+                return [self initWithData:[data subdataWithRange:NSMakeRange(at, size)] url:url error:error];
         }
     }
     if (data.length < 0x58 || number(data, 0, 4) != 0x424c544d)
         FAIL(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported, @"Invalid library file");
-    _data = data;
+    _data = data, _url = url, _needed = [NSMutableArray array];
+    _type = number(data, 10, 1) == 2 ? MTLLibraryTypeDynamic : MTLLibraryTypeExecutable;
     _names = [NSMutableArray array];
     _functions = [NSMutableDictionary dictionary], _modules = [NSMutableDictionary dictionary];
     uint64_t list = number(data, 0x18, 8), bitcode = number(data, 0x48, 8), at = list + 4;
@@ -796,7 +800,57 @@ number(NSData *d, uint64_t at, int size)
         [_names addObject:name];
         _functions[name] = @[ @(type), @(bitcode + offset), @(size) ];
     }
+    [self readNames:at];
     return self;
+}
+
+/* After the list, places of what's said of the whole library: its name, and those of the libraries it's linked with. */
+- (void)readNames:(uint64_t)at
+{
+    uint64_t end = number(_data, 0x28, 8), from = 0, size = 0;
+    for (; at + 6 <= MIN(end, _data.length); at += 6 + number(_data, at + 4, 2)) {
+        if (!memcmp((const uint8_t *)_data.bytes + at, "ENDT", 4))
+            break;
+        if (!memcmp((const uint8_t *)_data.bytes + at, "HDYN", 4))
+            from = number(_data, at + 6, 8), size = number(_data, at + 14, 8);
+    }
+    if (from > _data.length || size > _data.length - from)
+        return;
+    for (uint64_t p = from; p + 6 <= from + size;) {
+        const char *tag = (const char *)_data.bytes + p;
+        uint64_t length = number(_data, p + 4, 2);
+        if (!memcmp(tag, "ENDT", 4) || p + 6 + length > from + size)
+            break;
+        NSString *s = length ? [[NSString alloc] initWithBytes:tag + 6 length:length - 1 encoding:NSUTF8StringEncoding] : nil;
+        if (s && !memcmp(tag, "NAME", 4))
+            _installName = s;
+        if (s && !memcmp(tag, "DYNL", 4))
+            [_needed addObject:s];
+        p += 6 + length;
+    }
+}
+- (FinchMTLModule *)moduleAt:(NSArray *)entry why:(char *)why size:(size_t)size
+{
+    @synchronized(self) {
+        FinchMTLModule *module = _modules[entry[1]];
+        if (module)
+            return module;
+        module = [[FinchMTLModule alloc] init];
+        module->_file = _data, module->_range = NSMakeRange([entry[1] unsignedLongValue], [entry[2] unsignedLongValue]);
+        module->_module = soft_module_new((const uint8_t *)_data.bytes + [entry[1] unsignedLongLongValue], [entry[2] unsignedLongValue], why, size);
+        return module->_module ? _modules[entry[1]] = module : nil;
+    }
+}
+- (NSArray<FinchMTLModule *> *)modules
+{
+    NSMutableArray *all = [NSMutableArray array];
+    char why[256];
+    for (NSString *name in _names) {
+        FinchMTLModule *m = [self moduleAt:_functions[name] why:why size:sizeof why];
+        if (m && ![all containsObject:m])
+            [all addObject:m];
+    }
+    return all;
 }
 
 - (FinchMTLFunction *)function:(NSString *)name values:(MTLFunctionConstantValues *)values error:(NSError **)error
@@ -809,19 +863,12 @@ number(NSData *d, uint64_t at, int size)
     unsigned type = [entry[0] unsignedIntValue];
     if (type >= sizeof types / sizeof *types)
         FAIL(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported, @"The software device doesn't support functions of the kind of %@.", name);
-    FinchMTLModule *module;
-    @synchronized(self) {
-        if (!(module = _modules[entry[1]])) {
-            char why[256] = "";
-            module = [[FinchMTLModule alloc] init];
-            module->_file = _data, module->_range = NSMakeRange([entry[1] unsignedLongValue], [entry[2] unsignedLongValue]);
-            module->_module = soft_module_new((const uint8_t *)_data.bytes + [entry[1] unsignedLongLongValue], [entry[2] unsignedLongValue], why, sizeof why);
-            if (!module->_module)
-                FAIL(MTLLibraryErrorDomain, MTLLibraryErrorInternal, @"The function %@ can't be read: %s.", name, why);
-            _modules[entry[1]] = module;
-        }
-    }
+    char why[256] = "";
+    FinchMTLModule *module = [self moduleAt:entry why:why size:sizeof why];
+    if (!module)
+        FAIL(MTLLibraryErrorDomain, MTLLibraryErrorInternal, @"The function %@ can't be read: %s.", name, why);
     FinchMTLFunction *f = [[FinchMTLFunction alloc] init];
+    f->_library = self;
     f->_module = module, f->_name = [name copy], f->_type = types[type].type;
     const SoftMeta *node;
     for (unsigned i = 0; !f->_node && (node = soft_module_named(module->_module, types[type].stage, i)); i++)
@@ -885,12 +932,6 @@ number(NSData *d, uint64_t at, int size)
 }
 @end
 
-id<MTLLibrary>
-FinchMTLLibraryNew(NSData *data, NSError **error)
-{
-    return [[FinchMTLLibrary alloc] initWithData:data error:error];
-}
-
 @implementation FinchMTLDevice (Libraries)
 - (id<MTLLibrary>)newDefaultLibrary { return [self newDefaultLibraryWithBundle:NSBundle.mainBundle error:NULL]; }
 - (id<MTLLibrary>)newDefaultLibraryWithBundle:(NSBundle *)bundle error:(NSError **)error
@@ -906,7 +947,7 @@ FinchMTLLibraryNew(NSData *data, NSError **error)
     NSData *data = url ? [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:NULL] : nil;
     if (!data)
         FAIL(MTLLibraryErrorDomain, MTLLibraryErrorFileNotFound, @"library not found");
-    return [[FinchMTLLibrary alloc] initWithData:data error:error];
+    return [[FinchMTLLibrary alloc] initWithData:data url:url error:error];
 }
 - (id<MTLLibrary>)newLibraryWithData:(dispatch_data_t)data error:(NSError **)error
 {
@@ -915,7 +956,7 @@ FinchMTLLibraryNew(NSData *data, NSError **error)
     __attribute__((objc_precise_lifetime)) dispatch_data_t whole = data ? dispatch_data_create_map(data, &bytes, &length) : nil;
     NSData *contents = [NSData dataWithBytes:bytes length:length];
     (void)whole;
-    return [[FinchMTLLibrary alloc] initWithData:contents error:error];
+    return [[FinchMTLLibrary alloc] initWithData:contents url:nil error:error];
 }
 - (id<MTLLibrary>)newLibraryWithStitchedDescriptor:(MTLStitchedLibraryDescriptor *)d error:(NSError **)error
 {

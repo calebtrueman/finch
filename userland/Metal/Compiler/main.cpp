@@ -87,9 +87,13 @@ answer(std::string_view request)
         else if (name == "math") o.math = (unsigned)strtoul(v.c_str(), nullptr, 10);
         else if (name == "functions") o.precise = v == "1";
         else if (name == "macro") o.macros.push_back(v);
+        else if (name == "dynamic") o.dynamic = true;
+        else if (name == "installs") o.installName = v;
+        else if (name == "uses") o.uses.push_back(v);
+        else if (name == "symbol") o.symbols.push_back(v);
     }
     msl::Output out = msl::compile(source, o, headers, false);
-    if (out.compiled) put(reply, "library"), put(reply, msl::library(out));
+    if (out.compiled) put(reply, "library"), put(reply, msl::library(out, o));
     put(reply, "messages"), put(reply, out.messages);
     return reply;
 }
@@ -240,7 +244,7 @@ main(int argc, char **argv)
         if (keeps) o.math = 0;                       // infinities and what isn't a number count
         msl::Output out = msl::compile(contents(argv[1]), o, headers, argc > 2 && !keeps);
         if (keeps && out.compiled) {
-            std::string library = msl::library(out);
+            std::string library = msl::library(out, o);
             FILE *f = fopen(argv[3], "w");
             if (!f || fwrite(library.data(), 1, library.size(), f) != library.size() || fclose(f)) return 1;
         }

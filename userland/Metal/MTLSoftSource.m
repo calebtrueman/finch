@@ -165,9 +165,11 @@ ask(NSData *request)
         abort();
     }
     if (options.libraryType == MTLLibraryTypeDynamic) {
-        if (error)
-            *error = FinchMTLUnsupported(@"dynamic libraries");
-        return nil;
+        if (!options.installName.length) {
+            if (error)
+                *error = FinchMTLError(MTLLibraryErrorDomain, MTLLibraryErrorUnsupported, @"options.installName cannot be nil or empty when options.libraryType is MTLLibraryTypeDynamic.");
+            return nil;
+        }
     }
     NSMutableData *request = [NSMutableData data];
     put_text(request, "source", source);
@@ -178,6 +180,17 @@ ask(NSData *request)
         NSDictionary *macros = options.preprocessorMacros;
         for (NSString *name in [macros.allKeys sortedArrayUsingSelector:@selector(compare:)])
             put_text(request, "macro", [NSString stringWithFormat:@"%@=%@", name, macros[name]]);
+        if (options.libraryType == MTLLibraryTypeDynamic)
+            put_text(request, "dynamic", @"");
+        if (options.installName)
+            put_text(request, "installs", options.installName);
+        for (FinchMTLDynamicLibrary *l in options.libraries) {
+            put_text(request, "uses", l.installName);
+            const char *name;
+            for (FinchMTLModule *m in l.library.modules)
+                for (unsigned i = 0; (name = soft_module_exported(m->_module, i)); i++)
+                    put_text(request, "symbol", @(name));
+        }
     }
     NSData *reply = ask(request), *library = reply ? get(reply, "library") : nil, *messages = reply ? get(reply, "messages") : nil;
     if (!library) {
@@ -187,7 +200,7 @@ ask(NSData *request)
                                    what ?: @"The compiler couldn't be reached, or ended before it was done.");
         return nil;
     }
-    return FinchMTLLibraryNew(library, error);
+    return [[FinchMTLLibrary alloc] initWithData:library url:nil error:error];
 }
 - (void)newLibraryWithSource:(NSString *)source options:(MTLCompileOptions *)options completionHandler:(MTLNewLibraryCompletionHandler)handler
 {

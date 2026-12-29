@@ -37,6 +37,13 @@ soft_module_named(const SoftModule *m, const char *name, unsigned i)
     auto at = m->module->named.find(name);
     return at != m->module->named.end() && i < at->second.size() ? (const SoftMeta *)at->second[i] : nullptr;
 }
+const char *
+soft_module_exported(const SoftModule *m, unsigned i)
+{
+    for (auto &f : m->module->functions)
+        if (f->exported && !i--) return f->name.c_str();
+    return nullptr;
+}
 bool
 soft_module_asks(const SoftModule *m, const SoftMeta *constant)
 {
@@ -71,7 +78,7 @@ int64_t soft_meta_number(const SoftMeta *m, unsigned i) { return m ? meta(m)->nu
 static const char *const resources[] = {"air.buffer", "air.indirect_buffer", "air.texture", "air.sampler"};
 
 SoftProgram *
-soft_program_new(SoftModule *m, const SoftMeta *function, SoftConstant constant, void *context, char *error, size_t size)
+soft_program_new(SoftModule *m, const SoftMeta *function, SoftConstant constant, void *context, SoftLinks *links, char *error, size_t size)
 {
     try {
         const Metadata *node = meta(function);
@@ -82,8 +89,10 @@ soft_program_new(SoftModule *m, const SoftMeta *function, SoftConstant constant,
             c.defined = constant && constant(context, name, index, c.bytes);
             return c;
         };
+        Modules libraries;
+        for (unsigned i = 0; links && i < links->count; i++) libraries.push_back(links->modules[i]->module);
         auto p = std::make_unique<SoftProgram>();
-        p->program = compile(m->module, f->function, node, constants);
+        p->program = compile(m->module, f->function, node, constants, libraries);
         for (const Argument &a : p->program->arguments) {
             if (!a.node) continue;
             bool known = std::any_of(std::begin(resources), std::end(resources), [&](const char *r) { return !strcmp(a.kind, r); });
@@ -92,6 +101,7 @@ soft_program_new(SoftModule *m, const SoftMeta *function, SoftConstant constant,
         }
         return p.release();
     } catch (const std::exception &e) {
+        if (links) links->undefined = dynamic_cast<const Undefined *>(&e);
         say(error, size, e.what());
         return nullptr;
     }

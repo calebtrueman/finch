@@ -84,7 +84,16 @@ struct Memory {
     std::map<const Global *, uint64_t> places;       // addresses; threadgroup: offsets
     std::map<uint64_t, bool> defined;                // function constants, by address
     std::map<const Global *, uint64_t> samplers;
+    std::map<const Function *, const Function *> links;   // the bodies of what modules only name
 };
+
+// How a module names what it calls in another: AIR marks those that are [[visible]].
+std::string
+symbol(const std::string &name)
+{
+    static const std::string mark = ".MTL_VISIBLE_FN_REF";
+    return name.size() > mark.size() && !name.compare(name.size() - mark.size(), mark.size(), mark) ? name.substr(0, name.size() - mark.size()) : name;
+}
 
 bool
 starts(const std::string &s, const char *with)
@@ -104,6 +113,7 @@ public:
     Lower(Program &p, Memory &m) : program(p), memory(m) {}
 
     void function(const Function *f, const Metadata *node);
+    std::set<std::string> undefined;                 // what it calls and isn't anywhere
 
 private:
     Program &program;
@@ -971,11 +981,17 @@ Lower::call(const Value *v)
     if (callee->kind != Value::FunctionRef) throw Error("pointers to functions aren't supported");
     const Function *f = callee->function;
     const std::string &full = f->name;
+    auto linked = f->declared ? memory.links.find(f) : memory.links.end();
+    if (linked != memory.links.end()) f = linked->second;
     if (!f->declared) {
         std::vector<Refs> a;
         for (size_t i = 0; i < count; i++) a.push_back(value(o[i]));
         if (a.size() != f->arguments.size()) throw Error("the function " + full + " is called wrongly");
         return body(f, a);
+    }
+    if (!starts(full, "air.") && !starts(full, "llvm.") && !starts(full, "___metal") && !program.points.count(f)) {
+        undefined.insert(symbol(full));
+        return zeros(v->type);
     }
     auto argument = [&](size_t i) { if (i >= count) throw Error("the function " + full + " is called wrongly"); return value(o[i]); };
     const Type *scalar = v->type->kind == Type::Vector ? v->type->elements[0] : v->type;
@@ -1489,6 +1505,12 @@ fill(const Value *v, const Type *t, uint8_t *to, const std::map<const Global *, 
         if (at != places.end()) memcpy(to, &at->second, 8);
         return;
     }
+    case Value::FunctionRef: {
+        // (nothing but itself: only what a table of functions is for could call it)
+        const Function *f = v->function;
+        memcpy(to, &f, sizeof f);
+        return;
+    }
     case Value::Expression:
         if (v->instruction->op == Instruction::Cast && t->kind == Type::Pointer) return fill(v->instruction->operands[0], t, to, places, depth + 1);
         break;
@@ -1520,16 +1542,44 @@ samplerFrom(uint64_t a, uint64_t b)
     return s;
 }
 
+// The bodies of functions that modules only name, and the libraries' modules that have them.
+Modules
+link(const std::shared_ptr<Module> &first, const Modules &libraries, std::map<const Function *, const Function *> &links)
+{
+    Modules used, waiting{first};
+    if (libraries.empty()) return used;
+    std::map<std::string, std::pair<const Function *, std::shared_ptr<Module>>> known;
+    for (auto &m : libraries)
+        for (auto &f : m->functions)
+            if (f->exported) known.try_emplace(f->name, f.get(), m);
+    while (!waiting.empty()) {
+        std::shared_ptr<Module> m = waiting.back();
+        waiting.pop_back();
+        for (auto &f : m->functions) {
+            if (!f->declared) continue;
+            auto at = known.find(symbol(f->name));
+            if (at == known.end()) continue;
+            links[f.get()] = at->second.first;
+            auto &from = at->second.second;
+            if (from != first && std::find(used.begin(), used.end(), from) == used.end()) used.push_back(from), waiting.push_back(from);
+        }
+    }
+    return used;
+}
+
 }  // namespace
 
 std::unique_ptr<Program>
-compile(std::shared_ptr<Module> module, const Function *function, const Metadata *node, const FunctionConstants &constants)
+compile(std::shared_ptr<Module> module, const Function *function, const Metadata *node, const FunctionConstants &constants, const Modules &libraries)
 {
     std::unique_ptr<Program> p(new Program);
     p->module = module, p->node = node;
     Memory memory;
+    p->linked = link(module, libraries, memory.links);
+    Modules modules{module};
+    modules.insert(modules.end(), p->linked.begin(), p->linked.end());
 
-    for (auto *s : module->named["air.sampler_states"]) {
+    for (auto &m : modules) for (auto *s : m->named["air.sampler_states"]) {
         const Value *g = withoutCasts(s->at(1) ? s->at(1)->value : nullptr);
         if (!g || g->kind != Value::GlobalRef || !g->global->initial) continue;
         const Value *v = g->global->initial;
@@ -1543,7 +1593,7 @@ compile(std::shared_ptr<Module> module, const Function *function, const Metadata
 
     // Places for variables, then what they start as.
     uint64_t size = 0;
-    for (auto &g : module->globals) {
+    for (auto &m : modules) for (auto &g : m->globals) {
         if (starts(g->name, "llvm.") || !g->type->size) continue;
         uint64_t align = std::max<uint64_t>({g->align, g->type->align, 1});
         uint64_t at = ((g->space == 3 ? p->threadgroup : size) + align - 1) / align * align;
@@ -1559,23 +1609,23 @@ compile(std::shared_ptr<Module> module, const Function *function, const Metadata
     for (auto &[g, at] : memory.places)
         if (g->space != 3 && g->initial) fill(g->initial, g->type, (uint8_t *)at, memory.places);
 
-    for (auto *c : module->named["air.function_constants"]) {
+    for (auto &m : modules) for (auto *c : m->named["air.function_constants"]) {
         const Value *g = withoutCasts(c->at(0) ? c->at(0)->value : nullptr);
         if (!g || !g->global || !memory.places.count(g->global)) continue;
         uint64_t at = memory.places[g->global];
-        FunctionConstant k = constants ? constants(c->text(2), (uint32_t)c->number(3)) : FunctionConstant();
+        FunctionConstant k = constants && m == module ? constants(c->text(2), (uint32_t)c->number(3)) : FunctionConstant();
         memory.defined[at] = k.defined;
         if (k.defined) memcpy((void *)at, k.bytes, std::min<uint64_t>(sizeof k.bytes, g->global->type->size));
     }
 
     // Variables that are worked out from others: what the module's constructors do.
-    for (auto &g : module->globals) {
+    for (auto &m : modules) for (auto &g : m->globals) {
         if (g->name != "llvm.global_ctors" || !g->initial) continue;
         for (auto *entry : g->initial->elements) {
             const Value *f = withoutCasts(entry->elements.size() > 1 ? entry->elements[1] : nullptr);
             if (!f || !f->function || f->function->declared) continue;
             Program start;
-            start.module = module;
+            start.module = m;
             Lower(start, memory).function(f->function, nullptr);
             Shared shared(&start);
             shared.own = {base, base + size};
@@ -1594,8 +1644,27 @@ compile(std::shared_ptr<Module> module, const Function *function, const Metadata
             if (m->kind == Metadata::String && m->string == "early_fragment_tests") p->earlyFragmentTests = true;
             if (!strcmp(m->text(0), "air.max_work_group_size")) p->maxThreads = (uint32_t)m->number(1);
         }
-    Lower(*p, memory).function(function, node);
+    Lower lower(*p, memory);
+    lower.function(function, node);
+    if (!lower.undefined.empty()) {
+        std::string all = "Undefined symbols:\n";
+        for (auto &name : lower.undefined) all += "  " + name + ", referenced from: " + function->name + "\n";
+        throw Undefined(all);
+    }
     return p;
+}
+
+const SoftSampler *
+samplerOf(uint64_t word)
+{
+    if (!(word >> 63)) return (const SoftSampler *)soft_handle_get(word, SOFT_HANDLE_SAMPLER);
+    static thread_local struct { uint64_t word; bool good; SoftSampler sampler; } kept[4];
+    static thread_local unsigned next;
+    for (auto &k : kept) if (k.word == word) return k.good ? &k.sampler : nullptr;
+    auto &k = kept[next++ % 4];
+    k.word = word, k.good = true;
+    try { k.sampler = samplerFrom(word & ~(1ull << 63), 0); } catch (const std::exception &) { k.good = false; }
+    return k.good ? &k.sampler : nullptr;
 }
 
 }  // namespace air
