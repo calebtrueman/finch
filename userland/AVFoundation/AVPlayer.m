@@ -305,6 +305,7 @@ OSStatus CMTimebaseCreateReadOnlyTimebase(CFAllocatorRef allocator, CMTimebaseRe
 - (NSDate *)currentDate { return nil; }
 - (CMTime)_finchStoredTime { return _ftime; }
 - (CMTimebaseRef)timebase { return _ftimebase; }
+- (BOOL)_finchIsComposed { return _fcompositor != nil; } /* (AVPlayerVideoOutput.m) */
 - (BOOL)_finchIsRunning { return _fclock && CMTimebaseGetRate(_fclock) != 0; }
 - (void)_finchRunFrom:(CMTime)time atHost:(double)host rate:(double)rate
 {

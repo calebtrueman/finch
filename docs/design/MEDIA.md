@@ -632,6 +632,14 @@ What WebKit's `<video>` and `<audio>` ask of AVFoundation:
   macOS tells the time twice.
 - **Outputs.** `AVPlayerItemVideoOutput` tells its delegate of new pictures and of jumps in time, and
   the item has a `timebase` others can read.
+- **Tagged frames.** `AVPlayerVideoOutput` (`AVPlayerVideoOutput.m`) gives a player's pictures by host time as tagged
+  buffer groups. A request for video fits any film unless it is for an eye; with a single request the
+  group is tagged "video, no eye, channel 1", and with a choice of them with everything known (track, codec,
+  projection, packing), as on macOS. Without settings the pictures have the decoder's format. Times are in
+  90,000ths. A host time in the past gives the picture on screen now. Finch decodes on request, so a picture any time ahead can
+  be had, where macOS stops at the few it has ready; and after a seek the new picture is there at once. Stereo video
+  isn't decoded, so a request for both eyes alone gives nothing. `AVAssetWriterInputTaggedPixelBufferGroupAdaptor` is left
+  out: it is for multiview HEVC, which Finch can't encode.
 - **Audio processing taps.** `MediaToolbox.framework` (`userland/MediaToolbox`) has `MTAudioProcessingTap` and the
   names of media types and codecs. `AVAssetReaderAudioMixOutput` and the player run taps before or after the
   volume. `MTRegisterProfessionalVideoWorkflowFormatReaders` is missing: Finch has no such readers.

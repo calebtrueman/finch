@@ -414,3 +414,51 @@ public extension AVVideoCompositionRenderContext {
         return CVMutablePixelBuffer(unsafeBuffer: made)
     }
 }
+
+// MARK: - Players' tagged frames
+
+public extension AVVideoOutputSpecification {
+    convenience init(tagCollections: [[CMTag]]) { self.init(__tagCollections: tagCollections.map(collection)) }
+    func setOutputPixelBufferAttributes(_ pixelBufferAttributes: [String: Any]?, for tagCollection: [CMTag]) {
+        __setOutputPixelBufferAttributes(pixelBufferAttributes, for: collection(tagCollection) as! __CMTagCollection)
+    }
+    func setOutputSettings(_ outputSettings: [String: any Sendable]?, for tagCollection: [CMTag]) {
+        __setOutputSettings(outputSettings, for: collection(tagCollection) as! __CMTagCollection)
+    }
+    var preferredTagCollections: [[CMTag]] { __preferredTagCollections.map(tags) }
+}
+
+public extension AVPlayerVideoOutput.Configuration {
+    var dataChannelDescription: [[CMTag]] { __dataChannelDescriptions.map(tags) }
+}
+
+public extension AVPlayerVideoOutput {
+    private func pictures(_ hostTime: CMTime) -> (buffers: [([CMTag], CVPixelBuffer)], time: CMTime, configuration: Configuration)? {
+        var shown = CMTime.invalid
+        var configuration: Configuration?
+        guard let group = __copyTaggedBufferGroup(forHostTime: hostTime, presentationTimeStamp: &shown, activeConfiguration: &configuration),
+              let configuration else { return nil }
+        return ((0..<__CMTaggedBufferGroupGetCount(group)).compactMap { index in
+            __CMTaggedBufferGroupGetCVPixelBufferAtIndex(group, index).map { (tags(__CMTaggedBufferGroupGetTagCollectionAtIndex(group, index) as Any), $0) }
+        }, shown, configuration)
+    }
+
+    func taggedBuffers(forHostTime hostTime: CMTime) -> (taggedBufferGroup: [CMTaggedBuffer], presentationTime: CMTime, activeConfiguration: Configuration)? {
+        pictures(hostTime).map { ($0.buffers.map { CMTaggedBuffer(tags: $0.0, pixelBuffer: $0.1) }, $0.time, $0.configuration) }
+    }
+
+    struct Sample: Sendable {
+        public let taggedBuffers: [CMTaggedDynamicBuffer]
+        public let presentationTime: CMTime
+        public let activeConfiguration: AVPlayerVideoOutput.Configuration
+    }
+
+    func sample(forHostTime hostTime: CMTime) -> Sample? {
+        pictures(hostTime).map { found in
+            Sample(taggedBuffers: found.buffers.map { tags, buffer in
+                nonisolated(unsafe) let buffer = buffer
+                return CMTaggedDynamicBuffer(tags: tags, content: CVReadOnlyPixelBuffer(unsafeBuffer: buffer))
+            }, presentationTime: found.time, activeConfiguration: found.configuration)
+        }
+    }
+}

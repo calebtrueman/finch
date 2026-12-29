@@ -763,6 +763,7 @@ build/userland/finch-avfoundation-overlay-test /usr/local/bin/finch-avfoundation
 build/userland/finch-avfoundation-async-test /usr/local/bin/finch-avfoundation-async-test
 build/userland/finch-avcomposition-overlay-test /usr/local/bin/finch-avcomposition-overlay-test
 build/userland/finch-avmedia-modes-test /usr/local/bin/finch-avmedia-modes-test
+build/userland/finch-avplayer-video-output-test /usr/local/bin/finch-avplayer-video-output-test
 build/userland/finch-avanimationtool-test /usr/local/bin/finch-avanimationtool-test
 build/userland/finch-typedstream-test /usr/local/bin/finch-typedstream-test
 build/userland/finch-tiff-test /usr/local/bin/finch-tiff-test

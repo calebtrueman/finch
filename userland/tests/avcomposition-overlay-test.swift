@@ -25,6 +25,27 @@ func pixel(_ p: CVPixelBuffer?) -> String {
     let at = CVPixelBufferGetBaseAddress(p)!
     return "\(CVPixelBufferGetWidth(p))x\(CVPixelBufferGetHeight(p)) \(CVPixelBufferGetPixelFormatType(p)) \((0..<4).map { at.load(fromByteOffset: $0, as: UInt8.self) / 16 })"
 }
+@MainActor func tagged_frames(of output: AVPlayerVideoOutput, _ url: URL) async throws {
+    let item = AVPlayerItem(url: url), player = AVPlayer(playerItem: item)
+    player.isMuted = true
+    player.videoOutput = output
+    for _ in 0..<500 where output.sample(forHostTime: CMClock.hostTimeClock.time) == nil { try await Task.sleep(for: .milliseconds(20)) }
+    let now = CMClock.hostTimeClock.time
+    if let sample = output.sample(forHostTime: now) {
+        print("sample", t(sample.presentationTime), sample.activeConfiguration.sourcePlayerItem === item, sample.activeConfiguration.dataChannelDescription.map { $0.map { "\($0)" }.sorted() })
+        for buffer in sample.taggedBuffers {
+            guard case .pixelBuffer(let picture) = buffer.content else { continue }
+            print("", buffer.tags.map { "\($0)" }.sorted(), picture.withUnsafeBuffer { pixel($0) })
+        }
+    }
+    if let old = output.taggedBuffers(forHostTime: now) {
+        for buffer in old.taggedBufferGroup {
+            guard case .pixelBuffer(let picture) = buffer.buffer else { continue }
+            print("buffers", t(old.presentationTime), buffer.tags.count, pixel(picture))
+        }
+    }
+    player.videoOutput = nil
+}
 func fill(_ p: CVPixelBuffer, _ value: Int32) {
     CVPixelBufferLockBaseAddress(p, [])
     memset(CVPixelBufferGetBaseAddress(p)!, value, CVPixelBufferGetDataSize(p))
@@ -333,6 +354,14 @@ typealias Layer = AVVideoCompositionLayerInstruction
                                                                                           size: .init(width: 20, height: 10)))
         let shown = output.pixelBufferAndDisplayTime(forItemTime: CMTime.zero)
         print("output", shown.pixelBuffer == nil, t(shown.itemTimeForDisplay), await AVPlayerLayer().displayedReadOnlyPixelBuffer() == nil)
+
+        let wanted = AVVideoOutputSpecification(tagCollections: [.stereoscopicForVideoOutput(), .monoscopicForVideoOutput()])
+        wanted.setOutputSettings([kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA], for: .monoscopicForVideoOutput())
+        print("wanted", wanted.preferredTagCollections.map { $0.map { "\($0)" }.sorted() })
+        let tagged = AVPlayerVideoOutput(specification: wanted)
+        let now = CMClock.hostTimeClock.time
+        print("tagged", tagged.sample(forHostTime: now) == nil, tagged.taggedBuffers(forHostTime: now) == nil)
+        try await tagged_frames(of: tagged, asset.url)
 
         let composition = AVMutableComposition()
         try await composition.insertTimeRange(R(0, 0.5), of: asset, at: .zero)

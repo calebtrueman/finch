@@ -2767,6 +2767,11 @@ $(OUT)/finch-avmedia-modes-test: avmedia-modes-test.m avfoundation-overlay-test.
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -o $@ $< $(OUT)/avfoundation-overlay-fixture.o -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreGraphics -framework ImageIO -framework Foundation
 
+all: $(OUT)/finch-avplayer-video-output-test
+$(OUT)/finch-avplayer-video-output-test: avplayer-video-output-test.m avfoundation-overlay-test.h $(OUT)/avfoundation-overlay-fixture.o
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-nonnull -Wno-deprecated-declarations -o $@ $< $(OUT)/avfoundation-overlay-fixture.o -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreGraphics -framework ImageIO -framework Foundation
+
 $(OUT)/finch-avcomposition-overlay-test: avcomposition-overlay-test.swift avfoundation-overlay-test.h $(OUT)/avfoundation-overlay-fixture.o
 	@mkdir -p $(OUT)
 	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -parse-as-library -O -import-objc-header avfoundation-overlay-test.h -o $@ $< $(OUT)/avfoundation-overlay-fixture.o -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreGraphics -framework ImageIO
