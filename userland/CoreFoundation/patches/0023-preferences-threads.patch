@@ -1,0 +1,83 @@
+--- a/Sources/CoreFoundation/CFApplicationPreferences.c
++++ b/Sources/CoreFoundation/CFApplicationPreferences.c
+@@ -453,14 +453,26 @@
+         __CFUnlock(&__CFApplicationPreferencesLock);
+         return NULL;
+     }
+-    if ((appPreferences = (_CFApplicationPreferences *)CFDictionaryGetValue(__CFStandardUserPreferences, appName)) == NULL ) {
+-        appPreferences = _CFApplicationPreferencesCreateWithUser(kCFPreferencesCurrentUser, appName);
+-        CFDictionarySetValue(__CFStandardUserPreferences, appName, appPreferences);
+-        __CFUnlock(&__CFApplicationPreferencesLock);
+-        _CFApplicationPreferencesSetStandardSearchList(appPreferences);
+-    } else {
+-        __CFUnlock(&__CFApplicationPreferencesLock);
++    appPreferences = (_CFApplicationPreferences *)CFDictionaryGetValue(__CFStandardUserPreferences, appName);
++    __CFUnlock(&__CFApplicationPreferencesLock);
++    if (appPreferences) return appPreferences;
++
++    // Finch: other threads see the preferences only once they have their search list; until then a value just set isn't found.
++    _CFApplicationPreferences *made = _CFApplicationPreferencesCreateWithUser(kCFPreferencesCurrentUser, appName);
++    if (!made) return NULL;
++    _CFApplicationPreferencesSetStandardSearchList(made);
++    __CFLock(&__CFApplicationPreferencesLock);
++    if (!__CFStandardUserPreferences) {
++        __CFStandardUserPreferences = CFDictionaryCreateMutable(kCFAllocatorSystemDefault, 0, & kCFTypeDictionaryKeyCallBacks, NULL);
+     }
++    appPreferences = (_CFApplicationPreferences *)CFDictionaryGetValue(__CFStandardUserPreferences, appName);
++    if (!appPreferences) {
++        CFDictionarySetValue(__CFStandardUserPreferences, appName, made);
++        appPreferences = made;
++        made = NULL;
++    }
++    __CFUnlock(&__CFApplicationPreferencesLock);
++    if (made) _CFDeallocateApplicationPreferences(made); // another thread was first
+     return appPreferences;
+ }
+ 
+@@ -542,26 +554,22 @@
+     CFIndex idx;
+     CFRange range;
+ 
+-    // Find where to insert the new suite
++    // Finch: the search list is held from its first reading to its last change.
+     __CFLock(&__CFApplicationPreferencesLock);
++    // Find where to insert the new suite
+     domain = _CFPreferencesStandardDomain(appPrefs->_appName, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+     range.location = 0;
+     range.length = CFArrayGetCount(appPrefs->_search);
+     idx = domain ? CFArrayGetFirstIndexOfValue(appPrefs->_search, range, domain) : kCFNotFound;
+-    __CFUnlock(&__CFApplicationPreferencesLock);
+     idx ++; // We want just below the app domain.  Coincidentally, this gives us the top of the list if the app domain has been removed.
+     domain = _CFPreferencesStandardDomain(suiteName, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+     if (domain) {
+-        __CFLock(&__CFApplicationPreferencesLock);
+         CFArrayInsertValueAtIndex(appPrefs->_search, idx, domain);
+-        __CFUnlock(&__CFApplicationPreferencesLock);
+         range.length ++;
+     }
+     domain = _CFPreferencesStandardDomain(suiteName, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost);
+     if (domain) {
+-        __CFLock(&__CFApplicationPreferencesLock);
+         CFArrayInsertValueAtIndex(appPrefs->_search, idx, domain);
+-        __CFUnlock(&__CFApplicationPreferencesLock);
+         range.length ++;
+     }
+ 
+@@ -585,17 +593,12 @@
+     idx ++;
+     domain = _CFPreferencesStandardDomain(suiteName, kCFPreferencesAnyUser, kCFPreferencesAnyHost);
+     if (domain) {
+-        __CFLock(&__CFApplicationPreferencesLock);
+         CFArrayInsertValueAtIndex(appPrefs->_search, idx, domain);
+-        __CFUnlock(&__CFApplicationPreferencesLock);
+     }
+     domain = _CFPreferencesStandardDomain(suiteName, kCFPreferencesAnyUser, kCFPreferencesCurrentHost);
+     if (domain) {
+-        __CFLock(&__CFApplicationPreferencesLock);
+         CFArrayInsertValueAtIndex(appPrefs->_search, idx, domain);
+-        __CFUnlock(&__CFApplicationPreferencesLock);
+     }
+-    __CFLock(&__CFApplicationPreferencesLock);
+     updateDictRep(appPrefs);
+     __CFUnlock(&__CFApplicationPreferencesLock);
+ }

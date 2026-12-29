@@ -2811,7 +2811,11 @@ $(OUT)/finch-urlcache-test: urlcache-test.m
 all: $(OUT)/finch-shared-objects-test
 $(OUT)/finch-shared-objects-test: shared-objects-test.m
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Foundation
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework AppKit -framework CoreText -framework CoreGraphics -framework Foundation
+all: $(OUT)/finch-defaults-threads-test
+$(OUT)/finch-defaults-threads-test: defaults-threads-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework Foundation
 all: $(OUT)/finch-cookie-text-test
 $(OUT)/finch-cookie-text-test: cookie-text-test.m
 	@mkdir -p $(OUT)

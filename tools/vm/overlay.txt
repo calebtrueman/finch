@@ -556,6 +556,7 @@ build/userland/finch-avaudio-services-test /usr/local/bin/finch-avaudio-services
 build/userland/finch-itemprovider-test /usr/local/bin/finch-itemprovider-test
 build/userland/finch-formatters2-test /usr/local/bin/finch-formatters2-test
 build/userland/finch-shared-objects-test /usr/local/bin/finch-shared-objects-test
+build/userland/finch-defaults-threads-test /usr/local/bin/finch-defaults-threads-test
 build/userland/finch-cookie-text-test /usr/local/bin/finch-cookie-text-test
 build/userland/finch-urlcache-test /usr/local/bin/finch-urlcache-test
 build/userland/finch-appkit-small3-test /usr/local/bin/finch-appkit-small3-test

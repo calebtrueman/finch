@@ -59,7 +59,8 @@ is_kind(id o, const char *cls)
 }
 @end
 
-/* (each is immutable and replaced whole, under the lock) */
+/* (each is immutable and replaced whole, under the lock, which guards every object's _volatile too: threads share
+   the standard defaults) */
 static pthread_mutex_t domains_lock = PTHREAD_MUTEX_INITIALIZER;
 static CFDictionaryRef arguments, registration;
 
@@ -385,7 +386,10 @@ domain_name(id name)
 {
     if ([name isEqual:@"NSArgumentDomain"]) return [(id)copy_domain(&arguments) autorelease];
     if ([name isEqual:@"NSRegistrationDomain"]) return [(id)copy_domain(&registration) autorelease];
-    return (id)CFDictionaryGetValue(_volatile, name);
+    pthread_mutex_lock(&domains_lock);
+    id domain = [(id)CFDictionaryGetValue(_volatile, name) retain];
+    pthread_mutex_unlock(&domains_lock);
+    return [domain autorelease];
 }
 
 /* (a domain set again is replaced, as macOS 26's are; earlier releases raised) */
@@ -393,24 +397,37 @@ domain_name(id name)
 {
     if ([name isEqual:@"NSArgumentDomain"]) set_domain(&arguments, (CFDictionaryRef)domain);
     else if ([name isEqual:@"NSRegistrationDomain"]) set_domain(&registration, (CFDictionaryRef)domain);
-    else CFDictionarySetValue(_volatile, name, domain);
+    else {
+        id old = [self volatileDomainForName:name]; /* (freed later, not under the lock) */
+        (void)old;
+        pthread_mutex_lock(&domains_lock);
+        CFDictionarySetValue(_volatile, name, domain);
+        pthread_mutex_unlock(&domains_lock);
+    }
 }
 
 /* (the arguments domain stays, values and all, as Apple's does) */
 - (void)removeVolatileDomainForName:(id)name
 {
-    if (![name isEqual:@"NSArgumentDomain"])
-        CFDictionaryRemoveValue(_volatile, name);
+    if ([name isEqual:@"NSArgumentDomain"])
+        return;
+    id old = [self volatileDomainForName:name];
+    (void)old;
+    pthread_mutex_lock(&domains_lock);
+    CFDictionaryRemoveValue(_volatile, name);
+    pthread_mutex_unlock(&domains_lock);
 }
 
 - (id)volatileDomainNames
 {
+    pthread_mutex_lock(&domains_lock);
     CFIndex n = CFDictionaryGetCount(_volatile);
     const void **keys = malloc(((size_t)n + 2) * sizeof(void *));
     CFDictionaryGetKeysAndValues(_volatile, keys, NULL);
     keys[n++] = CFSTR("NSArgumentDomain");
     keys[n++] = CFSTR("NSRegistrationDomain");
     CFArrayRef a = CFArrayCreate(NULL, keys, n, &kCFTypeArrayCallBacks);
+    pthread_mutex_unlock(&domains_lock);
     free(keys);
     return [(id)a autorelease];
 }
