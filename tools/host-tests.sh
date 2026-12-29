@@ -428,6 +428,11 @@ for entry in "${FINCH_ONLY[@]}"; do
         skip=$((skip + 1))
         continue
     fi
+    if [[ "${name}" == fsevents-test ]]; then
+        # (who made a change is only known from the kernel itself: that part runs in the VM)
+        awk "/^-- /{own = /^-- one's own/} !own" "${expected}" > "${TMP}/fsevents.expected"
+        expected="${TMP}/fsevents.expected"
+    fi
     unset FINCH_METAL_COMPILER
     # (these compile shaders)
     [[ "${name}" == metal-* ]] && export FINCH_METAL_COMPILER="${FINCH_ROOT}/${B}/metal-compiler/MTLCompilerService.xpc/Contents/MacOS/MTLCompilerService"
