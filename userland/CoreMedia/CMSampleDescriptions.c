@@ -5,11 +5,12 @@
  * data reference index left 0xffff, quality 512 for QuickTime and 0 for ISO, the
  * compressor name the format name or the codec in quotes, depth 24), the extension
  * atoms, then those written from extensions: 'colr' ('nclc', or 'nclx' with the range
- * for ISO), 'gama', 'fiel', 'chrm', 'pasp', 'clap'; QuickTime's ends with four zero
+ * for ISO), 'gama', 'fiel', 'chrm', 'pasp', 'clap', HDR's 'mdcv', 'clli', 'amve', 'cclv'; QuickTime's ends with four zero
  * bytes. Read back, a description keeps the whole of what it was made from, which is
  * written out again as it was.
  */
 #include "CMInternal.h"
+#include "CMAV1Configuration.h"
 #include <CoreVideo/CoreVideo.h>
 #include <libkern/OSByteOrder.h>
 #include <math.h>
@@ -181,6 +182,30 @@ put_extension_atoms(Out *o, CFDictionaryRef atoms)
     free(keys);
 }
 
+/* The codecs an ISO file's sample entries are written for; 3GPP's has the first four. */
+static bool
+flavor_has_codec(CFStringRef flavor, FourCharCode codec)
+{
+    static const FourCharCode codecs[] = {'avc1', 'hvc1', 'mp4v', 'encv', 'vp09', 'av01', 'dvh1', 'dav1', 'jpeg', 'h263', 'drmi'};
+    size_t n = CFEqual(flavor, kCMImageDescriptionFlavor_3GPFamily) ? 4 : sizeof codecs / sizeof codecs[0];
+    for (size_t i = 0; i < n; i++)
+        if (codecs[i] == codec)
+            return true;
+    return false;
+}
+
+/* The boxes that say how a picture was mastered and is to be seen, in the order they are written. */
+static const FourCharCode hdr_types[] = {'mdcv', 'clli', 'amve', 'cclv'};
+
+static CFStringRef
+hdr_extension(FourCharCode type)
+{
+    return type == 'mdcv' ? kCMFormatDescriptionExtension_MasteringDisplayColorVolume :
+           type == 'clli' ? kCMFormatDescriptionExtension_ContentLightLevelInfo :
+           type == 'amve' ? kCMFormatDescriptionExtension_AmbientViewingEnvironment :
+           type == 'cclv' ? kCMFormatDescriptionExtension_ContentColorVolume : NULL;
+}
+
 OSStatus
 CMVideoFormatDescriptionCopyAsBigEndianImageDescriptionBlockBuffer(CFAllocatorRef allocator, CMVideoFormatDescriptionRef videoFormatDescription,
                                                                    CFStringEncoding stringEncoding, CMImageDescriptionFlavor flavor,
@@ -190,6 +215,8 @@ CMVideoFormatDescriptionCopyAsBigEndianImageDescriptionBlockBuffer(CFAllocatorRe
         return kCMFormatDescriptionBridgeError_InvalidParameter;
     *blockBufferOut = NULL;
     bool iso = iso_flavor(flavor);
+    if (iso && !flavor_has_codec(flavor, CMFormatDescriptionGetMediaSubType(videoFormatDescription)))
+        return kCMFormatDescriptionBridgeError_UnsupportedSampleDescriptionFlavor;
     CFDictionaryRef ext = CMFormatDescriptionGetExtensions(videoFormatDescription);
     /* (what it was made from, as it was) */
     CFDataRef verbatim = CMFormatDescriptionGetExtension(videoFormatDescription, iso ? CFSTR("VerbatimISOSampleEntry") : kCMFormatDescriptionExtension_VerbatimSampleDescription);
@@ -288,6 +315,13 @@ CMVideoFormatDescriptionCopyAsBigEndianImageDescriptionBlockBuffer(CFAllocatorRe
         put32(&o, 40), put32(&o, 'clap');
         for (int i = 0; i < 8; i++)
             put32(&o, (uint32_t)r[i]);
+    }
+    for (size_t i = 0; ext && i < sizeof hdr_types / sizeof hdr_types[0]; i++) {
+        CFTypeRef data = CFDictionaryGetValue(ext, hdr_extension(hdr_types[i]));
+        if (data && CFGetTypeID(data) == CFDataGetTypeID()) {
+            put32(&o, (uint32_t)CFDataGetLength(data) + 8), put32(&o, hdr_types[i]);
+            put(&o, CFDataGetBytePtr(data), (size_t)CFDataGetLength(data));
+        }
     }
     if (!iso)
         put32(&o, 0);
@@ -418,6 +452,11 @@ CMVideoFormatDescriptionCreateFromBigEndianImageDescriptionData(CFAllocatorRef a
                 set_rational(clap, keys[i], (int32_t)get32(body + 8 * i), (int32_t)get32(body + 8 * i + 4));
             CFDictionarySetValue(ext, kCMFormatDescriptionExtension_CleanAperture, clap);
             CFRelease(clap);
+        } else if (hdr_extension(type)) {
+            /* (HDR's boxes: the extension is the box's contents) */
+            CFDataRef data = CFDataCreate(NULL, body, (CFIndex)len);
+            CFDictionarySetValue(ext, hdr_extension(type), data);
+            CFRelease(data);
         } else {
             char t[5] = {(char)(type >> 24), (char)(type >> 16), (char)(type >> 8), (char)type, 0};
             CFStringRef key = CFStringCreateWithCString(NULL, t, kCFStringEncodingMacRoman);
@@ -440,6 +479,8 @@ CMVideoFormatDescriptionCreateFromBigEndianImageDescriptionData(CFAllocatorRef a
         }
         at += n;
     }
+    if (codec == kCMVideoCodecType_AV1)
+        _CMAddAV1ConfigurationExtensions(CFDictionaryGetValue(atoms, CFSTR("av1C")), ext);
     if (CFDictionaryGetCount(atoms))
         CFDictionarySetValue(ext, kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms, atoms);
     CFRelease(atoms);

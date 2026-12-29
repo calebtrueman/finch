@@ -8,14 +8,14 @@
 # H.264 and HEVC parameter sets (CMParameterSets.c), metadata identifiers, data types and
 # format descriptions (CMMetadata.c over CMMetadataTypes.c, Apple's values), tags, tag
 # collections and tagged buffer groups (CMTag.c), QuickTime and ISO image descriptions
-# (CMSampleDescriptions.c), sound descriptions (CMSoundDescriptions.c) and those of other media (CMOtherDescriptions.c); CMConstants.m has Apple's constants.
+# (CMSampleDescriptions.c, AV1's record in CMAV1Configuration.c), sound descriptions (CMSoundDescriptions.c) and those of other media (CMOtherDescriptions.c); CMConstants.m has Apple's constants.
 # CMTimeValues.m has times as NSValues, AVFoundation's on macOS: WebKit expects them in any process.
 #   userland/CoreMedia/build.sh -> build/root/System/Library/Frameworks/CoreMedia.framework
 set -euo pipefail
 FINCH_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="${FINCH_ROOT}/userland/CoreMedia"
 SOURCES=()
-for f in CMConstants.m CMTimeValues.m CMTime.c CMBlockBuffer.c CMFormatDescription.c CMSampleBuffer.c CMAttachment.c CMNotificationCenter.c CMSync.c CMQueues.c CMParameterSets.c CMMetadata.c CMMetadataTypes.c CMTag.c CMSampleDescriptions.c CMSoundDescriptions.c CMOtherDescriptions.c; do
+for f in CMConstants.m CMTimeValues.m CMTime.c CMBlockBuffer.c CMFormatDescription.c CMSampleBuffer.c CMAttachment.c CMNotificationCenter.c CMSync.c CMQueues.c CMParameterSets.c CMMetadata.c CMMetadataTypes.c CMTag.c CMSampleDescriptions.c CMAV1Configuration.c CMSoundDescriptions.c CMOtherDescriptions.c; do
     [ -f "${HERE}/${f}" ] && SOURCES+=("${HERE}/${f}")
 done
 SOURCES+=("${FINCH_ROOT}/userland/AudioToolbox/AACConfig.c")
