@@ -821,7 +821,7 @@ OSStatus CMTimebaseCreateReadOnlyTimebase(CFAllocatorRef allocator, CMTimebaseRe
     dispatch_queue_t queue;
     void (^periodic)(CMTime);
     void (^boundary)(void);
-    double lastFired;
+    double at; /* what was crossed up to here has been told */
 }
 @end
 @implementation AVFTimeObserver
@@ -839,6 +839,7 @@ OSStatus CMTimebaseCreateReadOnlyTimebase(CFAllocatorRef allocator, CMTimebaseRe
     NSMutableDictionary<AVMediaCharacteristic, AVPlayerMediaSelectionCriteria *> *_fmediaSelectionCriteria;
     NSMutableArray<AVFTimeObserver *> *_fobservers;
     NSTimer *_ftimer;
+    dispatch_source_t _fdue; /* for the observers' next time */
     CMTime _fanchorTime;   /* item time when the clock started */
     double _fanchorHost;   /* host seconds then */
     double _fstartHost;    /* when it was asked to start, or 0 */
@@ -872,6 +873,8 @@ OSStatus CMTimebaseCreateReadOnlyTimebase(CFAllocatorRef allocator, CMTimebaseRe
 - (void)dealloc
 {
     [_ftimer invalidate];
+    if (_fdue)
+        dispatch_source_cancel(_fdue);
     [_fsound stop];
 }
 
@@ -1040,11 +1043,13 @@ host_seconds(void)
     if (!_ftimer)
         return [_fitem _finchStoredTime];
     double elapsed = fmax(0, host_seconds() - _fanchorHost) * _frate; /* (it may be about to start) */
-    CMTime t = CMTimeAdd(_fanchorTime, CMTimeMakeWithSeconds(elapsed, 600));
+    if (elapsed == 0)
+        return _fanchorTime;
+    CMTime t = CMTimeMakeWithSeconds(CMTimeGetSeconds(_fanchorTime) + elapsed, 1000000000);
     CMTime d = _fitem.duration;
     if (CMTIME_IS_NUMERIC(d) && CMTimeCompare(t, d) > 0)
         t = d;
-    return t;
+    return CMTimeCompare(t, kCMTimeZero) < 0 ? kCMTimeZero : t;
 }
 
 /* The tracks heard: enabled in the item, and of alternatives the one selected. */
@@ -1111,7 +1116,8 @@ host_seconds(void)
     _fsound = nil;
 }
 
-- (void)_finchStartClock
+- (void)_finchStartClock { [self _finchStartClockTelling:YES]; }
+- (void)_finchStartClockTelling:(BOOL)tells
 {
     if (_ftimer || !_fitem || _fitem.status != AVPlayerItemStatusReadyToPlay || _frate == 0)
         return;
@@ -1128,16 +1134,18 @@ host_seconds(void)
         _fanchorHost += 0.05; /* (a device takes a moment to start) */
     _fstartHost = 0;
     [_fitem _finchRunFrom:_fanchorTime atHost:_fanchorHost rate:_frate];
-    [self _finchTellTime:_fanchorTime];
+    if (tells)
+        [self _finchTellTime:_fanchorTime];
     [self _finchPlay:sound atHost:_fanchorHost];
     __weak AVPlayer *weakSelf = self;
     _ftimer = [NSTimer timerWithTimeInterval:1.0 / 60 repeats:YES block:^(NSTimer *timer) {
         [weakSelf _finchTick];
     }];
     [[NSRunLoop mainRunLoop] addTimer:_ftimer forMode:NSRunLoopCommonModes];
+    [self _finchAwaitObservers];
     dispatch_async(dispatch_get_main_queue(), ^{
         AVPlayer *s = weakSelf;
-        if (s && s->_frate > 0 && s->_ftimer)
+        if (s && s->_frate != 0 && s->_ftimer)
             [s _finchSetControl:AVPlayerTimeControlStatusPlaying];
     });
 }
@@ -1147,8 +1155,10 @@ host_seconds(void)
     if (!_ftimer)
         return;
     CMTime now = [self currentTime];
+    [self _finchFireObserversAt:now];
     [_ftimer invalidate];
     _ftimer = nil;
+    [self _finchAwaitObservers];
     [self _finchStopSound];
     [_fitem _finchRunFrom:now atHost:host_seconds() rate:0];
     [_fitem _finchSetTime:now];
@@ -1159,54 +1169,86 @@ host_seconds(void)
 {
     for (AVFTimeObserver *o in [_fobservers copy]) {
         void (^block)(CMTime) = o->periodic;
-        if (!block)
+        o->at = CMTimeGetSeconds(time);
+        if (block)
+            dispatch_async(o->queue, ^{
+                block(time);
+            });
+    }
+}
+
+/* The next time an observer waits for, past where it is, the way the clock goes; infinite if there is none. */
+static double
+next_time(AVFTimeObserver *o, BOOL forward)
+{
+    const double close = 1e-7;
+    if (o->periodic) { /* (the interval's multiples) */
+        double step = CMTimeGetSeconds(o->interval);
+        return step * (forward ? floor(o->at / step + close) + 1 : ceil(o->at / step - close) - 1);
+    }
+    double next = forward ? INFINITY : -INFINITY;
+    for (NSValue *v in o->times) {
+        double t = CMTimeGetSeconds(v.CMTimeValue);
+        if (forward ? t > o->at + close && t < next : t < o->at - close && t > next)
+            next = t;
+    }
+    return next;
+}
+
+- (void)_finchFireObserversAt:(CMTime)time
+{
+    BOOL forward = _frate > 0;
+    double now = CMTimeGetSeconds(time);
+    for (AVFTimeObserver *o in [_fobservers copy]) {
+        double next = next_time(o, forward);
+        BOOL crossed = forward ? next <= now : next >= now;
+        o->at = now;
+        if (!crossed)
             continue;
-        o->lastFired = CMTimeGetSeconds(time);
+        void (^periodic)(CMTime) = o->periodic;
+        dispatch_block_t boundary = o->boundary;
         dispatch_async(o->queue, ^{
-            block(time);
+            if (periodic) periodic(time);
+            else boundary();
         });
     }
 }
 
-- (void)_finchFireObserversFrom:(double)from to:(double)to
+/* A timer for the first of these times, so that they are told of when they come and not at the next look at the clock. */
+- (void)_finchAwaitObservers
 {
-    for (AVFTimeObserver *o in [_fobservers copy]) {
-        if (o->periodic) {
-            double step = CMTimeGetSeconds(o->interval);
-            if (step > 0 && fabs(to - o->lastFired) >= step - 1e-6) {
-                o->lastFired = to;
-                CMTime t = CMTimeMakeWithSeconds(to, 600);
-                void (^b)(CMTime) = o->periodic;
-                dispatch_async(o->queue, ^{
-                    b(t);
-                });
-            }
-        } else if (o->boundary) {
-            for (NSValue *v in o->times) {
-                double b = CMTimeGetSeconds(v.CMTimeValue);
-                if (b > from && b <= to) {
-                    void (^blk)(void) = o->boundary;
-                    dispatch_async(o->queue, ^{
-                        blk();
-                    });
-                    break;
-                }
-            }
-        }
-    }
+    if (_fdue)
+        dispatch_source_cancel(_fdue);
+    _fdue = nil;
+    if (!_ftimer)
+        return;
+    double wait = INFINITY;
+    for (AVFTimeObserver *o in _fobservers)
+        wait = fmin(wait, (next_time(o, _frate > 0) - CMTimeGetSeconds(_fanchorTime)) / _frate);
+    if (!isfinite(wait))
+        return;
+    wait += _fanchorHost - host_seconds();
+    __weak AVPlayer *weakSelf = self;
+    dispatch_source_t due = _fdue = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, DISPATCH_TIMER_STRICT, dispatch_get_main_queue());
+    dispatch_source_set_timer(due, dispatch_time(DISPATCH_TIME_NOW, (int64_t)((fmin(fmax(wait, 0), 1e6) + 1e-5) * NSEC_PER_SEC)), DISPATCH_TIME_FOREVER, 0);
+    dispatch_source_set_event_handler(due, ^{
+        AVPlayer *s = weakSelf;
+        if (!s || s->_fdue != due) /* (another took its place) */
+            return;
+        [s _finchFireObserversAt:[s currentTime]];
+        [s _finchAwaitObservers];
+    });
+    dispatch_resume(due);
 }
 
 - (void)_finchTick
 {
-    double before = CMTimeGetSeconds([_fitem _finchStoredTime]);
     CMTime now = [self currentTime];
     [_fitem _finchSetTime:now];
-    double after = CMTimeGetSeconds(now);
     if (_fsound && (_fsound.mix != _fitem.audioMix || ![_fsound.tracks isEqual:[self _finchSoundTracks]]))
         [self _finchRestartSound];
-    [self _finchFireObserversFrom:before to:after];
     CMTime d = _fitem.duration;
-    if (_frate > 0 && CMTIME_IS_NUMERIC(d) && CMTimeCompare(now, d) >= 0)
+    if (_frate > 0 ? CMTIME_IS_NUMERIC(d) && CMTimeCompare(now, d) >= 0 : CMTimeCompare(now, kCMTimeZero) <= 0)
         [self _finchReachedEnd];
 }
 
@@ -1216,30 +1258,38 @@ host_seconds(void)
     [_ftimer invalidate];
     _ftimer = nil;
     [self _finchStopSound];
-    CMTime end = item.duration;
+    CMTime end = _frate > 0 ? item.duration : kCMTimeZero;
+    [self _finchFireObserversAt:end];
+    [self _finchAwaitObservers];
     [item _finchRunFrom:end atHost:host_seconds() rate:0];
     [item _finchSetTime:end];
     [self _finchTellTime:end];
-    [[NSNotificationCenter defaultCenter] postNotificationName:AVPlayerItemDidPlayToEndTimeNotification object:item];
-    [self _finchItemEnded:item];
+    dispatch_async(dispatch_get_main_queue(), ^{ /* (once the observers were told, who see it playing) */
+        if (item != self->_fitem || self->_ftimer || CMTimeCompare([item _finchStoredTime], end) != 0)
+            return; /* (one of them went elsewhere) */
+        [self _finchItemEnded:item];
+    });
 }
 
 /* What happens at an item's end (AVQueuePlayer advances). */
 - (void)_finchItemEnded:(AVPlayerItem *)item
 {
-    if (_faction == AVPlayerActionAtItemEndPause) {
+    BOOL pauses = _faction == AVPlayerActionAtItemEndPause;
+    if (pauses && _frate != 0) {
         [self willChangeValueForKey:@"rate"];
         _frate = 0;
         [self didChangeValueForKey:@"rate"];
-        [self _finchSetControl:AVPlayerTimeControlStatusPaused];
     }
+    [[NSNotificationCenter defaultCenter] postNotificationName:AVPlayerItemDidPlayToEndTimeNotification object:item];
+    if (pauses && _frate == 0)
+        [self _finchSetControl:AVPlayerTimeControlStatusPaused];
 }
 
 - (void)setRate:(float)rate
 {
     if (rate == _frate)
         return;
-    BOOL playing = _ftimer != nil;
+    BOOL playing = _ftimer != nil, turns = rate * _frate <= 0;
     [self _finchStopClock];
     [self willChangeValueForKey:@"rate"];
     _frate = rate;
@@ -1253,8 +1303,10 @@ host_seconds(void)
     CMTime d = _fitem.duration;
     if (rate > 0 && CMTIME_IS_NUMERIC(d) && CMTimeCompare([_fitem _finchStoredTime], d) >= 0)
         return;
-    [self _finchSetControl:AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate];
-    [self _finchStartClock];
+    if (!playing)
+        [self _finchSetControl:_fwaits || _fitem.status != AVPlayerItemStatusReadyToPlay ? AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate :
+                                                                                           AVPlayerTimeControlStatusPlaying];
+    [self _finchStartClockTelling:!playing || turns]; /* (another speed the same way isn't told) */
 }
 
 - (void)play { [self setRate:_fdefaultRate > 0 ? _fdefaultRate : 1]; }
@@ -1331,12 +1383,15 @@ host_seconds(void)
 
 - (id)addPeriodicTimeObserverForInterval:(CMTime)interval queue:(dispatch_queue_t)queue usingBlock:(void (^)(CMTime))block
 {
+    if (!CMTIME_IS_NUMERIC(interval) || CMTimeCompare(interval, kCMTimeZero) <= 0)
+        [NSException raise:NSInvalidArgumentException format:@"*** -[AVPlayer addPeriodicTimeObserverForInterval:queue:usingBlock:] the interval must be greater than zero"];
     AVFTimeObserver *o = [AVFTimeObserver new];
     o->interval = interval;
     o->queue = queue ?: dispatch_get_main_queue();
     o->periodic = [block copy];
-    o->lastFired = CMTimeGetSeconds([self currentTime]);
+    o->at = CMTimeGetSeconds([self currentTime]);
     [_fobservers addObject:o];
+    [self _finchAwaitObservers];
     if (!_ftimer)
         return o;
     CMTime now = [self currentTime];
@@ -1353,7 +1408,9 @@ host_seconds(void)
     o->times = [times copy];
     o->queue = queue ?: dispatch_get_main_queue();
     o->boundary = [block copy];
+    o->at = CMTimeGetSeconds([self currentTime]);
     [_fobservers addObject:o];
+    [self _finchAwaitObservers];
     return o;
 }
 

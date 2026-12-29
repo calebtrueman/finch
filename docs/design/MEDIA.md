@@ -623,6 +623,13 @@ What WebKit's `<video>` and `<audio>` ask of AVFoundation:
   media fail with macOS's errors. A cancelled value stays cancelled, and the delegate isn't told, as measured on macOS.
 - **Which types play.** `+isPlayableExtendedMIMEType:` answers for the codecs Finch decodes, so it says no where
   macOS says yes: HEVC, AC-3, E-AC-3, MPEG-4 Part 2, ProRes, Vorbis, AMR, playlists and transport streams.
+  macOS says yes: HEVC, HE-AAC, AC-3, E-AC-3, MPEG-4 Part 2, ProRes, Vorbis, AMR, playlists and transport streams.
+- **Time observers** (2026-12-28). `AVPlayer`'s periodic observers are told at their interval's multiples on the film's
+  own time, by a timer for the next of them, and when the clock starts, stops, turns or jumps; boundary ones as they are
+  passed, forwards or back. At the end they see the player still running, then the rate goes to zero, the end is posted,
+  and it says it's paused; played backwards it ends at zero. `avplayer-observers-test` compares this with macOS on a film
+  without sound. Open: playing on past the end when `actionAtItemEnd` is none, and playing again from the end, where
+  macOS tells the time twice.
 - **Outputs.** `AVPlayerItemVideoOutput` tells its delegate of new pictures and of jumps in time, and
   the item has a `timebase` others can read.
 - **Audio processing taps.** `MediaToolbox.framework` (`userland/MediaToolbox`) has `MTAudioProcessingTap` and the
