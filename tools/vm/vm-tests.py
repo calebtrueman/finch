@@ -54,6 +54,17 @@ BOOT_FAILED = '### VM exited before the shell started'
 LIMIT = 240
 # (the desktop's waits for each state, on a busy host; movies encoded as they're recorded; shaders compiled from source)
 LIMITS = {'instrumentbar-test': 600, 'metal-common-test': 900, 'appkit-screenrecord-test': 900, 'metal-source-test': 1200}
+
+
+def limit(name):
+    """What a test may take. The guest has one of the Mac's processors: when others want them too it has
+    less of it, so on a busy Mac everything takes several times as long (FINCH_VM_PATIENCE says how much)."""
+    if 'FINCH_VM_PATIENCE' in os.environ:
+        patience = float(os.environ['FINCH_VM_PATIENCE'])
+    else:
+        patience = min(max(max(os.getloadavg()[:2]) / (os.cpu_count() or 1), 1), 5)
+    return int(LIMITS.get(name, LIMIT) * patience)
+
 EXCEPTIONS = ROOT / 'tools/vm/vm-test-exceptions.txt'
 # A failed test's output from the VM (NAME.vm, NAME.err) and what it should be (NAME.want)
 OUTPUTS = ROOT / 'build/vm-tests'
@@ -252,9 +263,9 @@ def reference_output(name, args):
                 folder = cleanup.enter_context(tempfile.TemporaryDirectory(prefix='finch-vmt-store-'))
                 args = shlex.join(['write', folder + '/store', WRITE_AND_READ[name]])
             run = subprocess.run([str(ROOT / B / ('finch-' + name))] + shlex.split(args),
-                                 cwd=ROOT, capture_output=True, timeout=LIMIT, env=env)
+                                 cwd=ROOT, capture_output=True, timeout=limit(''), env=env)
     except subprocess.TimeoutExpired:
-        return None, "Apple's run exceeded %d seconds" % LIMIT
+        return None, "Apple's run exceeded %d seconds" % limit('')
     except OSError as error:
         return None, "could not start Apple's run: %s" % error
     if run.returncode != 0:
@@ -812,6 +823,7 @@ def main():
         print('Could not save Apple reference display state: %s' % error, file=sys.stderr)
 
     commands = []
+    limits = {name: limit(name) for name, *_ in tests}
     for name, check, args, expected in tests:
         out = '/tmp/vmt.out'
         body = 'tail -n +2 %s' % out if check == 'compare' else 'cat %s' % out
@@ -830,14 +842,14 @@ def main():
         cmd += ('%s %s > %s 2> /tmp/vmt.err & p=$!; (sleep %d; kill -9 $p) 2> /dev/null & w=$!; '
                'wait $p; s=$?; kill $w 2> /dev/null; %s > /tmp/vmt.checked; m=$?; '
                '[ $m -eq 0 ] || s=$m; c=$(cksum < /tmp/vmt.checked); echo "VMT|%s|$s|$c"; '
-               % (program, vm_args(args, paths), out, LIMITS.get(name, LIMIT), body, name))
+               % (program, vm_args(args, paths), out, limits[name], body, name))
         bad = '[ $s -ne 0 ]' if check == 'exit' else '[ $s -ne 0 ] || [ "$c" != "%s" ]' % (want.get(name) or '-')
         cmd += ('if %s; then head -n 2000 /tmp/vmt.checked | sed "s/^/VMOUT|%s|/"; tail -n 40 /tmp/vmt.err | sed "s/^/VMERR|%s|/"; fi; true'
                 % (bad, name, name))
         commands.append(cmd)
 
     commands.insert(0, GUEST_ENV + '; if [ -f /usr/share/finch/development-borrowed-components.txt ]; then printf "\\nVMTBORROWED|sandbox\\n"; fi')
-    longest = max([LIMITS.get(name, LIMIT) for name, *_ in tests], default=LIMIT)
+    longest = max(limits.values(), default=LIMIT)
     if longest > LIMIT:
         run_env = {**run_env, 'FINCH_SMOKE_TIMEOUT': str(longest + 60)}
     for attempt in range(2):
@@ -887,7 +899,7 @@ def main():
         else:
             code, got = results[name]
             if code == 137:
-                verdict, ok = 'FAILED (killed after %d s, or exit 137)' % LIMITS.get(name, LIMIT), False
+                verdict, ok = 'FAILED (killed after %d s, or exit 137)' % limits[name], False
             elif code != 0:
                 verdict, ok = 'FAILED (exit %d)' % code, False
             elif check == 'compare' and want.get(name) is None:
