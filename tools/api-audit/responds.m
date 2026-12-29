@@ -105,7 +105,9 @@ int main(int argc, char **argv){ @autoreleasepool{ setvbuf(stdout,0,_IONBF,0);
   if(sscanf(buf,"%127s %383s",c,s)!=2) continue;
   NSString *cls=@(c); Class k=classNamed(cls); if(!k){printf("%s %s (no class)\n",c,s);continue;}
   SEL sel=sel_registerName(s+1); BOOL ok; Class answers=s[0]==0x2b?object_getClass(k):k; if(getenv("TRACE")) fprintf(stderr,"%s %s\n",c,s);
-  if(s[0]==0x2b) ok=class_respondsToSelector(object_getClass(k),sel); else if (!strncmp(s+1,"init",4)) { id a=[k alloc]; (void)CFBridgingRetain(a); ok=class_respondsToSelector(object_getClass(a),sel); if(ok) answers=object_getClass(a); else ok=class_respondsToSelector(k,sel); } else { id o=inst(cls); ok = o ? [o respondsToSelector:sel] : class_respondsToSelector(k,sel); if(o && class_respondsToSelector(object_getClass(o),sel)) answers=object_getClass(o); }
+  if(s[0]==0x2b) ok=class_respondsToSelector(object_getClass(k),sel); else if (class_respondsToSelector(k,sel)) ok=YES;
+  /* (an initializer may be the placeholder's that alloc gives; WebKit's DOM classes can't be made so, and have -initEvent:...) */
+  else if (!strncmp(s+1,"init",4)) { id a=[k alloc]; (void)CFBridgingRetain(a); ok=class_respondsToSelector(object_getClass(a),sel); if(ok) answers=object_getClass(a); else ok=class_respondsToSelector(k,sel); } else { id o=inst(cls); ok = o ? [o respondsToSelector:sel] : class_respondsToSelector(k,sel); if(o && class_respondsToSelector(object_getClass(o),sel)) answers=object_getClass(o); }
   if(!ok) printf("%s %s\n",c,s);
   else if(root){ const char *image=class_respondsToSelector(answers,sel)?imageOf((const void *)class_getMethodImplementation(answers,sel)):class_getImageName(k); if(!ours(image)) printf("@from %s\t%s %s\n",image,c,s); }
  }
