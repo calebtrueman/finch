@@ -28,7 +28,7 @@ CoreAudio (HAL)                devices: none until Finch has an audio driver
   H.264 encoding and decoding through OpenH264, VP8/VP9 decoding through libvpx, and
   AV1 decoding through dav1d. HEVC decoding needs the optional module in `userland/HEVC`
   (built with `FINCH_HEVC=1`; `docs/LICENSING.md`): 4:2:0 and monochrome, 8 and 10 bits,
-  into the same 8-bit buffers as the other codecs. Without it there is no HEVC decoder, as
+  into the same buffers as the other codecs. Without it there is no HEVC decoder, as
   far as the framework says. The framework reports that hardware decoding is unavailable.
   The public SDK has VTPixelRotationSession but no VTImageRotation API, so Finch does not
   invent a private ABI for it.
@@ -37,6 +37,23 @@ CoreAudio (HAL)                devices: none until Finch has an audio driver
   frames. Pixels go through the matrix their buffer names, with macOS's defaults without
   one (709 from R'G'B'; for decoded video by the picture's size), and a session scales to
   the size its attributes ask for (2026-12-27).
+- **The web's video codecs** (2026-12-28): AV1 always decodes; VP9 once the process calls
+  `VTRegisterSupplementalVideoDecoderIfAvailable`, as on macOS (until then a session is refused with -12906 and
+  AVFoundation calls such a file not playable). VP8 comes with the same call for 'vp08', which macOS has no decoder
+  for; its description needs nothing but a size, and may carry the `vpcC` atom web engines give it. VP9 needs its
+  `vpcC` and AV1 its `av1C` (else -8971). 4:2:0 (and AV1's luma alone), 8 and 10 bits, the pictures bit for bit
+  macOS's, in its formats: 420v or 420f by the record's range bit, L008/L010, and for ten bits the packed
+  'p420'/'pf20'. x420, xf20, planar 4:2:0, BGRA, ARGB, half floats and l10r come when asked for. 4:4:4, 4:2:2 and 12
+  bits are refused as on macOS. A sample whose format doesn't suit the session (another size, depth, range or colours)
+  is refused with -12916; damage goes to the callback, and pictures come back with the next key frame. The same rules
+  hold for H.264 and HEVC. Missing colours are guessed as macOS does and tagged with `ColorInfoGuessedBy`.
+  libvpx (with its high bit depths) and dav1d are built with their arm64 assembly.
+  Sample descriptions carry `vpcC`, `av1C` (whose sequence header gives the colours when no `colr` box does), and the
+  HDR boxes `mdcv`, `clli`, `amve` and `cclv`, both ways. `videotoolbox-web-test` compares all of this with macOS;
+  `videotoolbox-vp8-test` holds VP8 against FFmpeg's decoder. Differences: Finch decodes before the call returns (macOS's
+  hardware may answer later); pictures of odd sizes decode; a damaged AV1 frame says -12909, not -12911; an H.264 sample
+  with an `avcC` decodes in a session made without one. Open: 4:2:2 and 4:4:4 output formats, 10-bit pictures in
+  Core Image and in layers' surfaces (ask for BGRA or RGhA), and the properties for per-frame HDR metadata.
 - `AudioUnit.framework` is a small compatibility image that re-exports AudioToolbox,
   the same framework that owns most of Apple's AudioUnit API.
 - CoreMIDI keeps clients, ports and virtual sources or destinations in a local
@@ -159,6 +176,9 @@ audio stored in memory and files; hardware playback and recording remain open.
    `AUAudioUnit` when its processing and device behavior can be matched, and head
    models for the environment node.
 3. **VideoToolbox**: the first software codec path is in place. Add 10-bit and 4:2:2
+   `AUAudioUnit` and the environment node when their processing and device behavior
+   can be matched.
+3. **VideoToolbox**: the software codecs are in place, in 8 and 10 bits. Add 4:2:2
    buffers, HEVC encoding and wider public API coverage after the owner decides whether
    Finch should distribute its
    source-built H.264 implementation.

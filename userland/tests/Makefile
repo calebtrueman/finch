@@ -207,6 +207,11 @@ $(OUT)/finch-videotoolbox-test: videotoolbox-test.c videotoolbox-bframes.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -o $@ $< -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework CoreGraphics -framework CoreFoundation
 
+all: $(OUT)/finch-videotoolbox-vp8-test
+$(OUT)/finch-videotoolbox-vp8-test: videotoolbox-vp8-test.c webvideo-vp8.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -Wno-four-char-constants -o $@ $< -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework CoreGraphics -framework CoreFoundation
+
 all: $(OUT)/finch-cloudkit-test $(OUT)/finch-cloudkit-unavailable-test $(OUT)/finch-coredata-test
 all: $(OUT)/finch-text-metrics-test
 all: $(OUT)/finch-appkit-button-metrics-test
@@ -2307,6 +2312,11 @@ all: $(OUT)/finch-avfragment-test
 $(OUT)/finch-avfragment-test: avfragment-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-four-char-constants -o $@ $< -framework AVFoundation -framework CoreMedia -framework Foundation -framework UniformTypeIdentifiers
+
+all: $(OUT)/finch-videotoolbox-web-test
+$(OUT)/finch-videotoolbox-web-test: videotoolbox-web-test.m webvideo.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-deprecated-declarations -Wno-four-char-constants -Wno-unused-parameter -o $@ $< -framework AVFoundation -framework VideoToolbox -framework CoreVideo -framework CoreMedia -framework Foundation -framework UniformTypeIdentifiers
 
 all: $(OUT)/finch-avsoundfile-test
 $(OUT)/finch-avsoundfile-test: avsoundfile-test.m avsoundfile.h audiocodec-he.h
