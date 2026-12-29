@@ -12,30 +12,7 @@
 #include <pthread.h>
 
 #include "Foundation_Finch.h"
-
-/* Threads may share a formatter (as on macOS): each has a lock, held while its CF formatter is made, used or
-   dropped. Recursive, as one method asks another. */
-static void
-lock_init(pthread_mutex_t *m)
-{
-    pthread_mutexattr_t a;
-    pthread_mutexattr_init(&a);
-    pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
-    pthread_mutex_init(m, &a);
-    pthread_mutexattr_destroy(&a);
-}
-static pthread_mutex_t *
-lock_take(pthread_mutex_t *m)
-{
-    pthread_mutex_lock(m);
-    return m;
-}
-static void
-lock_leave(pthread_mutex_t **m)
-{
-    pthread_mutex_unlock(*m);
-}
-#define HOLD(object) pthread_mutex_t *held __attribute__((cleanup(lock_leave), unused)) = lock_take(&(object)->_lock)
+#include "SharedLock_Finch.h"
 
 @implementation NSFormatter
 /* (Apple's words for it) */

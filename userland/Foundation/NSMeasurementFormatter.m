@@ -19,6 +19,7 @@
 #import <Foundation/Foundation.h>
 
 #include "Foundation_Finch.h"
+#include "SharedLock_Finch.h"
 #include <math.h>
 
 /* Apple's ICU (libicucore), declared here as CF declares what it uses. */
@@ -68,6 +69,7 @@ enum {
     NSString *_usageOverride;
     BOOL _hasUsageOverride;
     BOOL _allowsMultipleUnits;
+    pthread_mutex_t _lock; /* threads may share a formatter; not held while a unit's own converter is asked */
 }
 @property NSMeasurementFormatterUnitOptions unitOptions;
 @property NSFormattingUnitStyle unitStyle;
@@ -160,7 +162,10 @@ usage_for(int spec)
 
 - (instancetype)init
 {
-    if ((self = [super init])) _unitStyle = NSFormattingUnitStyleMedium;
+    if ((self = [super init])) {
+        lock_init(&_lock);
+        _unitStyle = NSFormattingUnitStyleMedium;
+    }
     return self;
 }
 
@@ -171,11 +176,13 @@ usage_for(int spec)
     [_numberFormatter release];
     [_locale release];
     [_usageOverride release];
+    pthread_mutex_destroy(&_lock);
     [super dealloc];
 }
 
 - (id)copyWithZone:(NSZone *)zone
 {
+    HOLD(self);
     NSUnitFormatter *c = [[[self class] alloc] init];
     c->_unitOptions = _unitOptions;
     c->_unitStyle = _unitStyle;
@@ -190,11 +197,12 @@ usage_for(int spec)
 - (NSMeasurementFormatterUnitOptions)unitOptions { return _unitOptions; }
 - (void)setUnitOptions:(NSMeasurementFormatterUnitOptions)o { _unitOptions = o; }
 - (NSFormattingUnitStyle)unitStyle { return _unitStyle; }
-- (void)setUnitStyle:(NSFormattingUnitStyle)s { _unitStyle = s; [self _forgetFormat]; }
-- (NSLocale *)locale { return _locale ? _locale : [NSLocale currentLocale]; }
-- (NSString *)usageOverride { return _usageOverride; }
+- (void)setUnitStyle:(NSFormattingUnitStyle)s { HOLD(self); _unitStyle = s; [self _forgetFormat]; }
+- (NSLocale *)locale { HOLD(self); return _locale ? [[_locale retain] autorelease] : [NSLocale currentLocale]; }
+- (NSString *)usageOverride { HOLD(self); return [[_usageOverride retain] autorelease]; }
 - (void)setUsageOverride:(NSString *)usage
 {
+    HOLD(self);
     NSString *old = _usageOverride;
     _usageOverride = [usage copy];
     [old release];
@@ -206,6 +214,7 @@ usage_for(int spec)
 
 - (void)setLocale:(NSLocale *)locale
 {
+    HOLD(self);
     NSLocale *o = _locale;
     _locale = [locale copy];
     [o release];
@@ -218,6 +227,7 @@ usage_for(int spec)
 /* The formatter's own: changes to it count until something has been formatted, and then only
  * once the style, the locale or the number formatter is set again, as on macOS. */
 - (NSNumberFormatter *)numberFormatter { return [self _numberFormatter]; }
+/* (called with the lock held, as is -_measureFormat) */
 - (void)_forgetFormat
 {
     if (_formatter) uameasfmt_close(_formatter);
@@ -228,16 +238,18 @@ usage_for(int spec)
 
 - (NSNumberFormatter *)_numberFormatter
 {
+    HOLD(self);
     if (!_numberFormatter) {
         _numberFormatter = [[NSNumberFormatter alloc] init];
         [_numberFormatter setNumberStyle:NSNumberFormatterDecimalStyle];
         [_numberFormatter setLocale:[self locale]];
     }
-    return _numberFormatter;
+    return [[_numberFormatter retain] autorelease];
 }
 
 - (void)setNumberFormatter:(NSNumberFormatter *)nf
 {
+    HOLD(self);
     if (nf && nf == _numberFormatter) return;
     NSNumberFormatter *o = _numberFormatter;
     _numberFormatter = [nf copy];
@@ -271,6 +283,7 @@ usage_for(int spec)
 
 - (NSString *)stringForValue:(double)value unit:(NSInteger)unit
 {
+    HOLD(self);
     UAMeasureFormat *f = [self _measureFormat];
     if (!f) return nil;
     UChar buf[100];
@@ -289,6 +302,7 @@ usage_for(int spec)
 
 - (NSString *)stringForMeasurements:(const UAMeasure *)measures count:(int32_t)count
 {
+    HOLD(self);
     UAMeasureFormat *f = [self _measureFormat];
     if (!f || count < 1) return nil;
     UChar buf[128];
@@ -309,6 +323,7 @@ usage_for(int spec)
 - (NSString *)stringFromUnit:(NSUnit *)unit
 {
     if (!has_specifier(unit)) return [unit symbol];
+    HOLD(self);
     UAMeasureFormat *f = [self _measureFormat];
     if (!f) return nil;
     UChar buf[100];
@@ -341,7 +356,7 @@ usage_for(int spec)
     } else if (_unitOptions & NSMeasurementFormatterUnitOptionsProvidedUnit) {
         return 1;
     }
-    const char *usage = _hasUsageOverride ? [_usageOverride UTF8String] : usage_for(spec);
+    const char *usage = _hasUsageOverride ? [[self usageOverride] UTF8String] : usage_for(spec);
     NSString *type = [[unit class] icuType];
     if (!usage || ![type length]) return 1;
     UErrorCode err = 0;
@@ -418,6 +433,7 @@ usage_for(int spec)
 
 - (void)encodeWithCoder:(NSCoder *)coder
 {
+    HOLD(self);
     [coder encodeInteger:_unitOptions forKey:@"NS.unitOptions"];
     [coder encodeInteger:_unitStyle forKey:@"NS.unitStyle"];
     [coder encodeObject:_locale forKey:@"NS.locale"];
