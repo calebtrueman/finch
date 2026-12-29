@@ -1,0 +1,11 @@
+never ends: status 5, MTLCommandBufferErrorDomain 2
+goes round: status 5, MTLCommandBufferErrorDomain 2
+takes long, and ends: status 4, no error 0
+takes long, with a limit: status 5, MTLCommandBufferErrorDomain 2
+then: status 4, no error 0
+many threads, with a limit: status 5, MTLCommandBufferErrorDomain 2
+a draw that never ends, with a limit: status 5, MTLCommandBufferErrorDomain 2
+waits for an event, with a limit: status 4, no error 0
+others meanwhile: go on
+the bad one: status 5, MTLCommandBufferErrorDomain 2
+below an app's main thread: 1

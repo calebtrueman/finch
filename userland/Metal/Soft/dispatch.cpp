@@ -167,6 +167,9 @@ bind(Wave &w, const SoftArguments &from, const uint64_t *threadgroupOffsets)
     }
 }
 
+static thread_local SoftRun *current;
+SoftRun *Shared::running() { return current; }
+
 void
 inParallel(size_t count, const std::function<void(const std::function<bool(size_t &)> &)> &work)
 {
@@ -175,7 +178,10 @@ inParallel(size_t count, const std::function<void(const std::function<bool(size_
     size_t step = std::max<size_t>(count / (workers ? workers * 8 : 1), 1);
     std::atomic<size_t> next{0}, *shared = &next;
     auto *run = &work;
+    SoftRun *under = current;
     auto body = ^(size_t) {
+      SoftRun *was = current;
+      current = under;
       size_t at = 0, end = 0;
       FlushDenormals flush;
       (*run)([&](size_t &i) {
@@ -187,12 +193,23 @@ inParallel(size_t count, const std::function<void(const std::function<bool(size_
           i = at++;
           return true;
       });
+      current = was;
     };
     if (workers <= 1) { if (count) body(0); return; }
-    dispatch_apply(workers, DISPATCH_APPLY_AUTO, body);
+    dispatch_apply(workers, under && under->threads ? (dispatch_queue_t)under->threads : DISPATCH_APPLY_AUTO, body);
 }
 
 }  // namespace air
+
+void soft_run_in(SoftRun *run) { air::current = run; }
+bool
+soft_run_over(SoftRun *run)
+{
+    if (__atomic_load_n(&run->over, __ATOMIC_RELAXED)) return true;
+    if (!run->until || clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < run->until) return false;
+    __atomic_store_n(&run->over, true, __ATOMIC_RELAXED);
+    return true;
+}
 
 // The attributes of a wave's threads, which are at these places in the grid.
 static void
@@ -252,7 +269,7 @@ soft_dispatch(const SoftProgram *program, const SoftArguments *arguments, const 
         }
         uint32_t lastThreads[3] = {0, 0, 0};
         size_t g;
-        while (!shared.stopped && next(g)) {
+        while (!shared.ended() && next(g)) {
             uint32_t at[3] = {(uint32_t)(g % groups[0]), (uint32_t)(g / groups[0] % groups[1]), (uint32_t)(g / groups[0] / groups[1])}, here[3];
             for (int i = 0; i < 3; i++) here[i] = std::min(grid->group[i], grid->threads[i] - at[i] * grid->group[i]);
             uint32_t threads = here[0] * here[1] * here[2], waveCount = (threads + Lanes - 1) / Lanes, planned = (uint32_t)size;
@@ -303,7 +320,7 @@ soft_dispatch(const SoftProgram *program, const SoftArguments *arguments, const 
                 w.begin(lanes == Lanes ? AllLanes : (1u << lanes) - 1);
             };
             if (!p.barriers) {
-                for (uint32_t i = 0; i < waveCount; i++) start(waves[0], i), waves[0].run();
+                for (uint32_t i = 0; i < waveCount && !shared.ended(); i++) start(waves[0], i), waves[0].run();
                 continue;
             }
             for (uint32_t i = 0; i < waveCount; i++) start(waves[i], i);

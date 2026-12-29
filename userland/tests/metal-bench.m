@@ -7,6 +7,7 @@
  *        quarter of the size, a Gaussian across and down)
  * scene  800x600: 4,000 triangles (a bumpy ball and a floor) with depth, a texture with mipmaps, a light at each pixel, four samples
  * scene1 the same with one sample
+ * draws  800x600: 100 cubes of about 60 pixels, each a draw with its own matrix, with depth; draws4 the same with four samples; tiny the same of 6 pixels
  * image  1600x1000: kernels like a chain of image filters: exposure and a color matrix, a Gaussian across and down, a blend by a mask, to 8 bits
  * mps    1600x1000: MetalPerformanceShaders' Gaussian, sigma 6
  */
@@ -218,6 +219,46 @@ static void (^scene(NSUInteger samples))(id<MTLCommandBuffer>)
     };
 }
 
+static void (^draws(NSUInteger samples, float size))(id<MTLCommandBuffer>)
+{
+    Vertex all[36];
+    for (int i = 0; i < 36; i++) {
+        static const int corner[6] = {0, 1, 2, 2, 1, 3};
+        int side = i / 6, axis = side / 2, u = corner[i % 6] & 1, v = corner[i % 6] >> 1;
+        float way = side & 1 ? 1 : -1, *p = all[i].position, *n = all[i].normal;
+        p[axis] = way, p[(axis + 1) % 3] = 2.f * u - 1, p[(axis + 2) % 3] = 2.f * v - 1;
+        n[axis] = way, n[(axis + 1) % 3] = n[(axis + 2) % 3] = 0, all[i].uv[0] = u, all[i].uv[1] = v;
+    }
+    id<MTLBuffer> v = [dev newBufferWithBytes:all length:sizeof all options:0];
+    id<MTLTexture> to = texture(MTLPixelFormatBGRA8Unorm, 800, 600, 1, NO, nil), many = samples > 1 ? texture(MTLPixelFormatBGRA8Unorm, 800, 600, samples, NO, nil) : nil,
+                   depth = texture(MTLPixelFormatDepth32Float, 800, 600, samples, NO, nil);
+    id<MTLTexture> skin = texture(MTLPixelFormatRGBA8Unorm, 64, 64, 1, NO, ^(uint8_t *p, NSUInteger x, NSUInteger y) { p[0] = x * 4, p[1] = y * 4, p[2] = 99, p[3] = 255; });
+    id<MTLRenderPipelineState> p = pipeline(@"lit_vertex", @"lit_fragment", NO, samples, YES);
+    MTLSamplerDescriptor *sd = [[MTLSamplerDescriptor alloc] init];
+    sd.minFilter = sd.magFilter = MTLSamplerMinMagFilterLinear;
+    id<MTLSamplerState> sampler = [dev newSamplerStateWithDescriptor:sd];
+    MTLDepthStencilDescriptor *dd = [[MTLDepthStencilDescriptor alloc] init];
+    dd.depthCompareFunction = MTLCompareFunctionLess, dd.depthWriteEnabled = YES;
+    id<MTLDepthStencilState> ds = [dev newDepthStencilStateWithDescriptor:dd];
+    __block int frame = 0;
+    return ^(id<MTLCommandBuffer> b) {
+      MTLRenderPassDescriptor *d = pass(many ?: to, MTLLoadActionClear);
+      if (many)
+          d.colorAttachments[0].resolveTexture = to, d.colorAttachments[0].storeAction = MTLStoreActionMultisampleResolve;
+      d.depthAttachment.texture = depth, d.depthAttachment.loadAction = MTLLoadActionClear, d.depthAttachment.storeAction = MTLStoreActionDontCare, d.depthAttachment.clearDepth = 1;
+      id<MTLRenderCommandEncoder> e = [b renderCommandEncoderWithDescriptor:d];
+      [e setRenderPipelineState:p], [e setDepthStencilState:ds], [e setVertexBuffer:v offset:0 atIndex:0], [e setFragmentTexture:skin atIndex:0], [e setFragmentSamplerState:sampler atIndex:0];
+      frame++;
+      for (int i = 0; i < 100; i++) {
+          float t = 0.05f * (float)frame + (float)i, c = cosf(t) * size, s = sinf(t) * size, x = ((float)(i % 10) - 4.5f) * 0.19f, y = ((float)(i / 10) - 4.5f) * 0.19f;
+          struct { float m[16], light[4], at[4]; } u = {{c * 0.75f, s * 0.4f, s, 0, 0, size, -s * 0.4f, 0, -s * 0.75f, c * 0.4f, c, 0, x, y, 0.5f, 1}, {2, 3, -2, 0}, {0, 0, -3, 0}};
+          [e setVertexBytes:&u length:sizeof u atIndex:1], [e setFragmentBytes:&u length:sizeof u atIndex:1];
+          [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:36];
+      }
+      [e endEncoding];
+    };
+}
+
 static id<MTLComputePipelineState>
 kernel(NSString *name)
 {
@@ -310,6 +351,9 @@ main(int argc, char **argv)
         SCENE("ui", ui());
         SCENE("scene", scene(4));
         SCENE("scene1", scene(1));
+        SCENE("draws", draws(1, 0.1f));
+        SCENE("draws4", draws(4, 0.1f));
+        SCENE("tiny", draws(1, 0.01f));
         SCENE("image", image());
         SCENE("mps", mps());
     }

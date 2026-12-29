@@ -39,6 +39,7 @@ struct Edge { uint32_t to; uint32_t start, end; };           // the instructions
 struct Code {
     enum End : uint8_t { Jump, Branch, Switch, Stop, Barrier } end = Stop;
     uint8_t condSize = 0;
+    bool writes = false;             // to memory other threads may read
     uint32_t start = 0, finish = 0;  // instructions
     uint32_t cond = 0;
     std::vector<Edge> edges;         // Branch: when true, then when false; Switch: the default first
@@ -117,6 +118,14 @@ struct Shared {
     SoftRange own;                   // the program's constants and variables
     SoftRange arguments{};           // (arrays of textures are read from there)
     mutable std::atomic<bool> stopped{false};                // something ran for too long: the rest isn't run
+    SoftRun *run = running();                                // (it may have a limit)
+    static SoftRun *running();
+    // Looked at between waves.
+    bool ended() const
+    {
+        if (!stopped && run && soft_run_over(run)) stopped = true;
+        return stopped;
+    }
     Shared(const Program *p) : program(p), ranges(soft_memory_ranges()),
                                own{(uint64_t)p->globals.data(), (uint64_t)(p->globals.data() + p->globals.size())} {}
 };
@@ -156,7 +165,9 @@ struct Wave {
     std::vector<RangeCache> caches;
     std::vector<uint8_t> memory, stackMemory;
     uint32_t next = 0, turns = 0;    // (loops gone around, by which the time is looked at)
-    uint64_t began = 0;
+    uint64_t began = 0, looks = 0;   // (and how often it was)
+    bool wrote = false;              // since then
+    std::vector<uint8_t> before;     // what all registers were then
     bool late();
 
     // Registers of its own, with the constants in them.

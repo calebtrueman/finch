@@ -198,6 +198,8 @@ typedef struct { NSUInteger offset; uint64_t *count; BOOL counts; } Counter;
 @public
     Attachment _colors[8], _depth, _stencil;
     SoftTargets *_targets;
+    SoftDraws *_draws;
+    __unsafe_unretained FinchMTLCommandBuffer *_buffer;      /* (which runs it) */
     FinchMTLBuffer *_visible;
     BOOL _accumulates;
     NSMutableData *_counters;
@@ -276,13 +278,20 @@ attachment(FinchMTLCommandBuffer *b, MTLRenderPassAttachmentDescriptor *a, BOOL 
             for (int k = 0; k < 2; k++)
                 t.places[i][k] = (uint8_t)MAX(0, MIN(15, floorf((k ? places[i].y : places[i].x) * 16 + .5f)));
     }
-    _targets = [b copyBytes:&t length:sizeof t];
+    _targets = [b copyBytes:&t length:sizeof t], _draws = soft_draws_new(_targets), _buffer = b;
     _visible = (FinchMTLBuffer *)d.visibilityResultBuffer;
     _accumulates = d.visibilityResultType == MTLVisibilityResultTypeAccumulate;
     _counters = [NSMutableData data];
     if (_visible)
         [b keep:_visible];
     return self;
+}
+- (void)dealloc { soft_draws_free(_draws); }
+/* All that was drawn until now is there. */
+- (void)settle
+{
+    if (!soft_draws_finish(_draws))
+        [_buffer failTimedOut];
 }
 - (Attachment *)at:(unsigned)i { return i < 8 ? &_colors[i] : i == 8 ? &_depth : &_stencil; }
 - (void)start
@@ -295,6 +304,7 @@ attachment(FinchMTLCommandBuffer *b, MTLRenderPassAttachmentDescriptor *a, BOOL 
 }
 - (void)finish
 {
+    [self settle];
     for (unsigned i = 0; i < 10; i++) {
         Attachment *a = [self at:i];
         if (a->target.texture && a->resolve.texture && (a->store == MTLStoreActionMultisampleResolve || a->store == MTLStoreActionStoreAndMultisampleResolve))
@@ -534,7 +544,7 @@ STAGE(Fragment, _fragmentSet, _fragmentCopy)
     const SoftDrawState *state = _stateCopy;
     FinchMTLRenderPipelineState *pipeline = _pipeline;
     FinchMTLBuffer *from = (FinchMTLBuffer *)indices;
-    const SoftTargets *targets = _pass->_targets;
+    FinchMTLRenderPass *pass = _pass;
     __unsafe_unretained FinchMTLCommandBuffer *buffer = _buffer;     /* (which runs this) */
     [_buffer keep:from];
     [_work addObject:^{
@@ -546,7 +556,7 @@ STAGE(Fragment, _fragmentSet, _fragmentCopy)
           c.indices = from->_base + at, c.start = 0;
           c.count = (uint32_t)MIN(c.count, there);
       }
-      if (!soft_draw(pipeline->_pipeline, targets, state, vertex, fragment, &c))
+      if (!soft_draws_add(pass->_draws, pipeline->_pipeline, state, vertex, fragment, &c, true))
           [buffer failTimedOut];
     }];
 }
@@ -693,7 +703,7 @@ static void (^patches(NSUInteger start, NSUInteger count, NSUInteger instances, 
     const SoftArguments *fragment = _fragmentCopy = _fragmentCopy ?: [_buffer copyBytes:&_fragmentSet length:sizeof _fragmentSet];
     const SoftDrawState *state = _stateCopy = _stateCopy ?: [_buffer copyBytes:&_state length:sizeof _state];
     FinchMTLRenderPipelineState *own = _pipeline;
-    const SoftTargets *targets = _pass->_targets;
+    FinchMTLRenderPass *pass = _pass;
     __unsafe_unretained FinchMTLCommandBuffer *buffer = _buffer;     /* (which runs this) */
     [_buffer keep:all];
     [_work addObject:^{
@@ -719,16 +729,23 @@ static void (^patches(NSUInteger start, NSUInteger count, NSUInteger instances, 
               d.factors = c->factors, d.factor_stride = c->factor_stride, d.factor_scale = c->factor_scale, d.points = c->points;
               d.patch_indices = c->patch_indices, d.point_indices = c->indices;
           }
-          if (!soft_draw(p->_pipeline, targets, state, all->_inheritsBuffers ? vertex : &v, all->_inheritsBuffers ? fragment : &f, &d))
+          if (!soft_draws_add(pass->_draws, p->_pipeline, state, all->_inheritsBuffers ? vertex : &v, all->_inheritsBuffers ? fragment : &f, &d, all->_inheritsBuffers))
               return [buffer failTimedOut];
       }
     }];
 }
 
-/* (Draws run one after another, with all of memory there.) */
-- (void)textureBarrier {}
-- (void)memoryBarrierWithScope:(MTLBarrierScope)scope afterStages:(MTLRenderStages)after beforeStages:(MTLRenderStages)before {}
-- (void)memoryBarrierWithResources:(const id<MTLResource>[])resources count:(NSUInteger)count afterStages:(MTLRenderStages)after beforeStages:(MTLRenderStages)before {}
+/* (Draws that write to memory run one after another; others see what was drawn before them only from here on.) */
+- (void)textureBarrier
+{
+    FinchMTLRenderPass *pass = _pass;
+    [_work addObject:^{ [pass settle]; }];
+}
+- (void)memoryBarrierWithScope:(MTLBarrierScope)scope afterStages:(MTLRenderStages)after beforeStages:(MTLRenderStages)before { [self textureBarrier]; }
+- (void)memoryBarrierWithResources:(const id<MTLResource>[])resources count:(NSUInteger)count afterStages:(MTLRenderStages)after beforeStages:(MTLRenderStages)before
+{
+    [self textureBarrier];
+}
 - (void)updateFence:(id<MTLFence>)fence afterStages:(MTLRenderStages)stages {}
 - (void)waitForFence:(id<MTLFence>)fence beforeStages:(MTLRenderStages)stages {}
 - (void)useResource:(id<MTLResource>)resource usage:(MTLResourceUsage)usage { [_buffer keep:resource]; }

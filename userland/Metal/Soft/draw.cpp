@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <arm_neon.h>
 #include <atomic>
+#include <memory>
+#include <optional>
 #include <cmath>
 #include <cstring>
 #include <set>
@@ -390,6 +392,9 @@ struct Shape {
 
 struct Corner { float p[4], share[3], clip[8]; };
 
+struct Drawing;
+void paint(const std::vector<Drawing *> &draws, const SoftTargets &targets);
+
 struct Drawing {
     const SoftPipeline &p;
     const SoftTargets &targets;
@@ -403,9 +408,12 @@ struct Drawing {
     std::vector<uint32_t> records = {};
     std::vector<Shape> shapes = {};
     std::atomic<uint64_t> visible{0};
-    bool lines = false, points = false;
+    bool lines = false, points = false, waits = false;       // (what waits is painted with others)
     uint32_t clipCount = 0;
 
+    Drawing(const SoftPipeline &p, const SoftTargets &targets, const SoftDrawState &state, const SoftArguments &vertex, const SoftArguments *fragment,
+            const SoftDrawCall &call, const Program *vertexProgram, const Program *fragmentProgram)
+        : p(p), targets(targets), state(state), vertexArguments(vertex), fragmentArguments(fragment), call(call), vertexShared(vertexProgram), fragmentShared(fragmentProgram) {}
     void shade();
     void setUp(const Primitive &p, std::vector<Shape> &to) const;
     void polygon(const Corner *c, size_t n, const Primitive &p, std::vector<Shape> &to) const;
@@ -471,7 +479,7 @@ Drawing::shade()
         ControlPointsOf points(*this);
         if (p.info.patch) w.patches = &points;
         size_t at;
-        while (!vertexShared.stopped && next(at)) {
+        while (!vertexShared.ended() && next(at)) {
             const Vertex *v = &vertices[at * Lanes];
             uint32_t lanes = (uint32_t)std::min<size_t>(vertices.size() - at * Lanes, Lanes);
             points.v = v;
@@ -799,7 +807,7 @@ struct Tile : Pixels {
     int64_t offsets[4][2];                                   // of samples, in 1/256
     float places[4][2];
     float x[Lanes], y[Lanes], cx[Lanes], cy[Lanes];          // of the wave's pixels, the middles and places that are covered
-    Wave wave;
+    Wave &wave;                                              // (ready to run, if there's a fragment function)
     Quad quads[Lanes / 4];
     uint32_t count = 0;
     uint64_t visible = 0;
@@ -807,7 +815,7 @@ struct Tile : Pixels {
     uint32_t stencilAt;
     bool tests, depthOnly;                                   // depth or stencil matter; only a depth of 32 bits
 
-    explicit Tile(Drawing &from) : d(from), p(from.p), state(from.state)
+    Tile(Drawing &from, Wave &w) : d(from), p(from.p), state(from.state), wave(w)
     {
         samples = from.targets.samples, Pixels::places = places;
         static const uint8_t standard[7][2] = {{8, 8}, {12, 12}, {4, 4}, {6, 2}, {14, 6}, {2, 10}, {10, 14}};
@@ -820,11 +828,7 @@ struct Tile : Pixels {
         stencilAt = stencil && stencil->format->bytes == 8 ? 4 : 0;
         tests = (depth && (state.depth_stencil.compare != 7 || state.depth_stencil.write)) || (stencil && state.depth_stencil.stencils);
         depthOnly = tests && depth && depth->format->format == 252 && !(stencil && state.depth_stencil.stencils);
-        if (p.fragment) {
-            wave.quads = true, wave.pixels = this;
-            wave.prepare(&d.fragmentShared);
-            bind(wave, *d.fragmentArguments, nullptr);
-        }
+        wave.quads = true, wave.pixels = this;
     }
 
     static void shares(const Shape &s, float px, float py, uint32_t l, float to[3][Lanes], float plain[3][Lanes]);
@@ -1040,7 +1044,7 @@ Tile::interpolate(const Wave &w, const uint64_t *inputs, char where, bool straig
 void
 Tile::shade(uint32_t only, int sample)
 {
-    if (d.fragmentShared.stopped) return;
+    if (d.fragmentShared.ended()) return;
     uint32_t live = 0, wanted = 0;
     // How much of each vertex is in each pixel, for each place it may be asked for: the middle, a covered place, a sample.
     float mid[3][Lanes], straight[3][Lanes], other[3][Lanes], otherStraight[3][Lanes];
@@ -1458,6 +1462,77 @@ Tile::thin(const Shape &s, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
 
 // --- the whole draw ---
 
+// What runs fragment functions on one CPU: a wave for each function, made ready once however many draws it's for.
+struct Painter {
+    struct Ready { const SoftArguments *bound; Wave wave; };
+    std::vector<std::unique_ptr<Ready>> all;
+    Wave none;
+    Wave &wave(const Drawing &d)
+    {
+        if (!d.p.fragment) return none;
+        Ready *r = nullptr;
+        for (auto &other : all) if (other->wave.program == d.fragmentShared.program) r = other.get();
+        if (!r) {
+            r = all.emplace_back(new Ready{nullptr, {}}).get();
+            r->wave.prepare(&d.fragmentShared);
+        } else if (r->wave.shared != &d.fragmentShared) {
+            r->wave.shared = &d.fragmentShared;
+            std::fill(r->wave.caches.begin(), r->wave.caches.end(), RangeCache{1, 0});
+        }
+        if (r->bound != d.fragmentArguments) bind(r->wave, *(r->bound = d.fragmentArguments), nullptr);
+        return r->wave;
+    }
+};
+
+// The shapes of some draws, in their order: each tile has all of its own from first to last, and tiles are side by side.
+void
+paint(const std::vector<Drawing *> &draws, const SoftTargets &targets)
+{
+    struct Part { Drawing *draw; uint32_t shape; };
+    uint32_t across = (targets.width + TileSize - 1) / TileSize, down = (targets.height + TileSize - 1) / TileSize;
+    std::vector<std::vector<Part>> bins((size_t)across * down * targets.layers);
+    std::vector<uint32_t> used;
+    for (Drawing *d : draws)
+        for (uint32_t i = 0; i < d->shapes.size(); i++) {
+            const Shape &s = d->shapes[i];
+            for (int32_t y = s.top / TileSize; y <= (s.bottom - 1) / TileSize; y++)
+                for (int32_t x = s.left / TileSize; x <= (s.right - 1) / TileSize; x++) {
+                    uint32_t b = (s.layer * down + (uint32_t)y) * across + (uint32_t)x;
+                    if (bins[b].empty()) used.push_back(b);
+                    bins[b].push_back({d, i});
+                }
+        }
+    std::atomic<bool> stopped{false};
+    inParallel(used.size(), [&](const std::function<bool(size_t &)> &next) {
+        Painter painter;
+        std::optional<Tile> tile;
+        auto leave = [&] {
+            if (!tile) return;
+            tile->flush();
+            if (tile->state.visible) tile->d.visible += tile->visible;
+            if (tile->d.fragmentShared.stopped) stopped = true;
+            tile.reset();
+        };
+        size_t i;
+        while (!stopped && next(i)) {
+            uint32_t b = used[i];
+            int32_t x = (int32_t)(b % across) * TileSize, y = (int32_t)(b / across % down) * TileSize;
+            for (const Part &part : bins[b]) {
+                if (!tile || &tile->d != part.draw) {
+                    leave();
+                    if (stopped) break;
+                    tile.emplace(*part.draw, painter.wave(*part.draw));
+                }
+                const Shape &s = part.draw->shapes[part.shape];
+                int32_t x0 = std::max(s.left, x), y0 = std::max(s.top, y), x1 = std::min(s.right, x + TileSize), y1 = std::min(s.bottom, y + TileSize);
+                if (s.thin) tile->thin(s, x0, y0, x1, y1); else tile->triangle(s, x0, y0, x1, y1);
+            }
+            if (tile) tile->flush();
+        }
+        leave();
+    });
+}
+
 void
 Drawing::flush()
 {
@@ -1474,33 +1549,7 @@ Drawing::flush()
         });
         shapes.clear();
         for (auto &part : parts) shapes.insert(shapes.end(), part.begin(), part.end());
-        uint32_t across = (targets.width + TileSize - 1) / TileSize, down = (targets.height + TileSize - 1) / TileSize;
-        std::vector<std::vector<uint32_t>> bins((size_t)across * down * targets.layers);
-        std::vector<uint32_t> used;
-        for (uint32_t i = 0; i < shapes.size(); i++) {
-            const Shape &s = shapes[i];
-            for (int32_t y = s.top / TileSize; y <= (s.bottom - 1) / TileSize; y++)
-                for (int32_t x = s.left / TileSize; x <= (s.right - 1) / TileSize; x++) {
-                    uint32_t b = (s.layer * down + (uint32_t)y) * across + (uint32_t)x;
-                    if (bins[b].empty()) used.push_back(b);
-                    bins[b].push_back(i);
-                }
-        }
-        inParallel(used.size(), [&](const std::function<bool(size_t &)> &next) {
-            Tile tile(*this);
-            size_t i;
-            while (next(i)) {
-                uint32_t b = used[i];
-                int32_t x = (int32_t)(b % across) * TileSize, y = (int32_t)(b / across % down) * TileSize;
-                for (uint32_t k : bins[b]) {
-                    const Shape &s = shapes[k];
-                    int32_t x0 = std::max(s.left, x), y0 = std::max(s.top, y), x1 = std::min(s.right, x + TileSize), y1 = std::min(s.bottom, y + TileSize);
-                    if (s.thin) tile.thin(s, x0, y0, x1, y1); else tile.triangle(s, x0, y0, x1, y1);
-                }
-                tile.flush();
-            }
-            visible += tile.visible;
-        });
+        if (!waits) paint({this}, targets);
     }
     vertices.clear(), primitives.clear(), places.clear();
 }
@@ -1633,16 +1682,68 @@ Drawing::run()
 
 }  // namespace
 
+struct SoftDraws {
+    struct One {
+        SoftDrawCall call;
+        std::unique_ptr<SoftArguments[]> arguments;          // copies, if they don't last
+        std::optional<Drawing> drawing;
+    };
+    const SoftTargets &targets;
+    std::vector<std::unique_ptr<One>> waiting = {};
+    uint64_t vertices = 0;                                   // of those
+
+    bool finish()
+    {
+        if (waiting.empty()) return true;
+        FlushDenormals flush;
+        bool well = true;
+        inParallel(waiting.size(), [&](const std::function<bool(size_t &)> &next) {
+            size_t i;
+            while (next(i)) waiting[i]->drawing->run();
+        });
+        std::vector<Drawing *> all;
+        for (auto &one : waiting) all.push_back(&*one->drawing);
+        paint(all, targets);
+        for (Drawing *d : all) {
+            if (d->state.visible) *d->state.visible += d->visible;
+            well = well && !d->vertexShared.stopped && !d->fragmentShared.stopped;
+        }
+        waiting.clear(), vertices = 0;
+        return well;
+    }
+};
+
+SoftDraws *soft_draws_new(const SoftTargets *targets) { return new SoftDraws{*targets}; }
+void soft_draws_free(SoftDraws *d) { delete d; }
+bool soft_draws_finish(SoftDraws *d) { return d->finish(); }
+
 bool
-soft_draw(const SoftPipeline *pipeline, const SoftTargets *targets, const SoftDrawState *state, const SoftArguments *vertex, const SoftArguments *fragment, const SoftDrawCall *call)
+soft_draws_add(SoftDraws *all, const SoftPipeline *pipeline, const SoftDrawState *state, const SoftArguments *vertex, const SoftArguments *fragment, const SoftDrawCall *call,
+               bool lasts)
 {
     if (!call->count || !call->instances) return true;
+    // Small ones wait for others, to be shared out together. Not those that write to memory, which others may read; nor what's many
+    // vertices by itself.
+    uint64_t vertices = (uint64_t)call->count * call->instances;
+    bool waits = pipeline->info.rasterizes && !pipeline->info.patch && vertices < MostVertices && !pipeline->vertex->writes && !(pipeline->fragment && pipeline->fragment->writes);
+    if ((!waits || all->vertices + vertices > 2 * MostVertices) && !all->finish()) return false;
+    auto one = std::make_unique<SoftDraws::One>();
+    one->call = *call;
+    if (waits && !lasts) {
+        one->arguments.reset(new SoftArguments[2]{*vertex, *fragment});
+        vertex = &one->arguments[0], fragment = &one->arguments[1];
+    }
     FlushDenormals flush;
-    Drawing d{*pipeline, *targets, *state, *vertex, fragment, *call, Shared(pipeline->vertex), Shared(pipeline->fragment ? pipeline->fragment : pipeline->vertex)};
+    Drawing &d = one->drawing.emplace(*pipeline, all->targets, *state, *vertex, fragment, one->call, pipeline->vertex, pipeline->fragment ? pipeline->fragment : pipeline->vertex);
     d.vertexShared.arguments = {(uint64_t)vertex, (uint64_t)(vertex + 1)};
     d.fragmentShared.arguments = {(uint64_t)fragment, (uint64_t)(fragment + 1)};
     d.points = !pipeline->info.patch && call->primitive == 0, d.lines = !pipeline->info.patch && (call->primitive == 1 || call->primitive == 2);
     d.clipCount = pipeline->clip ? std::min(pipeline->clip->components, 8u) : 0;
+    d.waits = waits;
+    if (waits) {
+        all->waiting.push_back(std::move(one)), all->vertices += vertices;
+        return true;
+    }
     d.run();
     if (state->visible) *state->visible += d.visible;
     return !d.vertexShared.stopped && !d.fragmentShared.stopped;

@@ -5,6 +5,7 @@
 #include "program.h"
 #include <algorithm>
 #include <cstring>
+#include <set>
 #include <unordered_map>
 
 namespace air {
@@ -64,6 +65,7 @@ struct LowBlock {
     Code::End end = Code::Stop;
     Place cond = Nowhere;
     uint8_t condSize = 0;
+    bool writes = false;
     std::vector<LowEdge> edges;
     std::vector<uint64_t> cases;
 };
@@ -529,12 +531,14 @@ private:
         }
         return r;
     }
-    void store(const Type *t, const Refs &pointer, const Refs &v)
+    // What other threads could see, or wait for.
+    void writes() { program.writes = blocks[current].writes = true; }
+    void store(const Type *t, const Refs &pointer, const Refs &v, bool own = false)
     {
         size_t at = 0;
         if (isPacked(t)) throw Error("vectors of bits can't be stored");
         Place p = place(pointer);
-        program.writes = true;
+        if (!own) writes();
         for (auto &l : leaves(t)) {
             Place x = place(&v.at(at), l.count);
             Low &made = emit(storeHandler(elementSizes[l.element]), Nowhere, l.count, {}, p, x);
@@ -657,7 +661,7 @@ private:
                     break;
                 }
                 case Instruction::Load: own[v] = load(v->type, value(i.operands[0])); break;
-                case Instruction::Store: { Refs x = value(i.operands[0]); store(i.operands[0]->type, value(i.operands[1]), x); break; }
+                case Instruction::Store: { Refs x = value(i.operands[0]); store(i.operands[0]->type, value(i.operands[1]), x, i.operands[1]->type->kind == Type::Pointer && !i.operands[1]->type->space); break; }
                 case Instruction::Fence: break;
                 case Instruction::Call: { Refs r = call(v); own[v] = std::move(r); break; }
                 default: { Refs r = operation(v); own[v] = std::move(r); }
@@ -816,7 +820,7 @@ Lower::texture(const std::string &full, const Value *v)
         t.element = a.at(at)[0].element, t.components = (uint32_t)a[at].size();
         t.value = take();
         if (!t.buffer) t.level = take();
-        program.writes = true;
+        writes();
         break;
     case TextureOp::Atomic:
         if (t.atomic == 's') t.element = a.at(at)[0].element, t.components = (uint32_t)a[at].size(), t.value = take();     // (the value is first)
@@ -833,7 +837,7 @@ Lower::texture(const std::string &full, const Value *v)
             at++;
             t.expected = (uint32_t)list.size(), list.push_back(place(expected));
             t.element = a[at][0].element, t.components = (uint32_t)a[at].size(), t.value = take();
-            program.writes = true;
+            writes();
             Refs old = reserve(held);
             Handler h = textureHandler(t);
             if (!h) throw unsupported(full);
@@ -848,7 +852,7 @@ Lower::texture(const std::string &full, const Value *v)
         }
         if (a.size() - at > (t.atomic == 'l' ? 2u : 3u)) at++;     // (from macOS 26 an offset, always 0)
         if (t.atomic != 'l' && t.atomic != 's') t.element = a.at(at)[0].element, t.components = (uint32_t)a[at].size(), t.value = take();
-        program.writes = true;
+        writes();
         break;
     case TextureOp::Width: case TextureOp::Height: case TextureOp::Depth:
         if (at < a.size()) t.level = take();
@@ -901,7 +905,7 @@ Lower::atomic(const std::string &full, const std::vector<std::string> &words, co
     bool sign = words.size() > 3 && words[3] == "s";
     Refs p = value(o[0]);
     Low *l;
-    program.writes = true;
+    writes();
     if (op == "cmpxchg") {
         // (pointer, pointer to what's expected, value, ...): answers what was there, which is also left where the expected value was
         Refs e = value(o[1]), x = value(o[2]);
@@ -970,6 +974,7 @@ Lower::call(const Value *v)
     if (!f->declared) {
         std::vector<Refs> a;
         for (size_t i = 0; i < count; i++) a.push_back(value(o[i]));
+        if (a.size() != f->arguments.size()) throw Error("the function " + full + " is called wrongly");
         return body(f, a);
     }
     auto argument = [&](size_t i) { if (i >= count) throw Error("the function " + full + " is called wrongly"); return value(o[i]); };
@@ -986,7 +991,7 @@ Lower::call(const Value *v)
             Place a = place(to), b = place(from), c = place(length);
             Low &m = emit(starts(full, "llvm.memset") ? fillMemory : copyMemory, Nowhere, Lanes, {}, a, b, c);
             m.i.aux = program.caches, program.caches += 2;
-            program.writes = true;
+            writes();
             return {};
         }
     } else if (starts(full, "___metal_frexp")) {
@@ -1091,7 +1096,7 @@ Lower::call(const Value *v)
         for (size_t i = 0; i < count; i++) list.push_back(place(argument(i)));
         Refs r;
         if (v->type->kind != Type::Void) r = result(h, I32, 1, Lanes, Nowhere, Nowhere, Nowhere, &l);
-        else l = &emit(h, Nowhere, Lanes, {}), program.writes = true;
+        else l = &emit(h, Nowhere, Lanes, {}), writes();
         l->list = std::move(list);
         l->i.imm = verb, l->i.imm2 = words.back() == "p1i16" || words.back() == "p2i16" ? 2 : 4;
         return r;
@@ -1118,7 +1123,7 @@ Lower::call(const Value *v)
         if ((e != F32 && e != F16) || shape.size() != 4 || (put && m.size() != 64)) throw unsupported(full);
         Place pa = place(to), pb = put ? place(m) : Nowhere, pc = place(shape);
         Refs r;
-        if (put) program.writes = true, l = &emit(e == F16 ? matrixStore16 : matrixStore32, Nowhere, 64, {}, pa, pb, pc);
+        if (put) writes(), l = &emit(e == F16 ? matrixStore16 : matrixStore32, Nowhere, 64, {}, pa, pb, pc);
         else r = result(e == F16 ? matrixLoad16 : matrixLoad32, e, 64, 64, pa, pb, pc, &l);
         l->i.aux = program.caches++;
         return r;
@@ -1453,7 +1458,7 @@ Lower::finish()
         c.start = (uint32_t)program.code.size();
         for (auto &l : b.code) put(l);
         c.finish = (uint32_t)program.code.size();
-        c.end = b.end, c.cond = where(b.cond), c.condSize = b.condSize, c.cases = std::move(b.cases);
+        c.end = b.end, c.cond = where(b.cond), c.condSize = b.condSize, c.writes = b.writes, c.cases = std::move(b.cases);
         for (auto &e : b.edges) {
             Edge x{placeOf[e.to], (uint32_t)program.code.size(), 0};
             for (auto &l : e.code) put(l);

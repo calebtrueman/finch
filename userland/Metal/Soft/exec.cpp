@@ -31,20 +31,34 @@ Wave::prepare(const Shared *s)
 void
 Wave::begin(uint32_t lanes, uint32_t helper)
 {
-    live = lanes, helpers = helper, next = 0, turns = 0, began = 0;
+    live = lanes, helpers = helper, next = 0, turns = 0, began = 0, looks = 0, wrote = false;
     std::fill(pending.begin(), pending.end(), 0);
     waiting.clear();
     pending[0] = lanes;
 }
 
-// A GPU ends what doesn't end by itself. Here that's after 10 seconds of a processor's time for the same threads.
+// A GPU ends what doesn't end by itself. Here that's after 10 seconds of a processor's time for the same threads, or sooner when it can be told:
+// after a second, by whether everything is as it was at some time before. (What writes to memory in between may be waiting for others to do so.)
 bool
 Wave::late()
 {
     uint64_t now = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
     if (!began) began = now;
     if (now - began > 10 * 1000000000ull) shared->stopped = true;
-    if (!shared->stopped) return false;
+    if (wrote) looks = 0, wrote = false;
+    else if (now - began > 1000000000ull && !program->barriers) {
+        const size_t masks = pending.size() * sizeof pending[0], all = memory.size() + stackMemory.size() + masks;
+        auto same = [&](const void *a, size_t at, size_t n) { return !memcmp(a, before.data() + at, n); };
+        if (looks && same(pending.data(), 0, masks) && same(memory.data(), masks, memory.size()) && same(stackMemory.data(), masks + memory.size(), stackMemory.size()))
+            shared->stopped = true;
+        else if (!(looks & (looks - 1))) {                   // (twice as long between them each time, so that a round of any length fits)
+            before.resize(all);
+            memcpy(before.data(), pending.data(), masks), memcpy(before.data() + masks, memory.data(), memory.size());
+            memcpy(before.data() + masks + memory.size(), stackMemory.data(), stackMemory.size());
+        }
+        looks++;
+    }
+    if (!shared->ended()) return false;
     std::fill(pending.begin(), pending.end(), 0);
     waiting.clear();
     return true;
@@ -75,7 +89,7 @@ Wave::run()
         if (b == count) break;
         const Code &c = blocks[b];
         uint32_t m = mask = pending[b];
-        pending[b] = 0;
+        pending[b] = 0, wrote |= c.writes;
         for (const Instr *i = code + c.start, *end = code + c.finish; i != end; i++) i->run(*this, *i);
         if (program->discards && !(live & ~helpers)) {
             std::fill(pending.begin(), pending.end(), 0);

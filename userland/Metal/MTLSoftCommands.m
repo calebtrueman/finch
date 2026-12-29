@@ -114,6 +114,9 @@ events(void)
 
 /* --- queues --- */
 
+/* (libdispatch's, not in its headers) */
+extern dispatch_queue_attr_t dispatch_queue_attr_make_with_overcommit(dispatch_queue_attr_t attr, bool overcommit);
+
 @interface FinchMTLCommandQueue ()
 - (void)add:(FinchMTLCommandBuffer *)buffer;
 - (void)runReady;
@@ -127,6 +130,10 @@ events(void)
 
 @implementation FinchMTLCommandQueue {
     dispatch_queue_t _thread;
+    @public
+    dispatch_queue_t _threads;
+    uint64_t _limit;                                   /* of a buffer's time, in ns; 0: none */
+    @private
     NSMutableArray<FinchMTLCommandBuffer *> *_order;   /* enqueued, and not yet given to the thread */
 }
 @synthesize label = _label;
@@ -134,7 +141,11 @@ events(void)
 {
     if (!(self = [super init]) || !limit)
         return nil;
-    _thread = dispatch_queue_create("com.apple.Metal.CommandQueue", DISPATCH_QUEUE_SERIAL_WITH_AUTORELEASE_POOL);
+    /* Below the window server and what an app's main thread does, or windows would stand still while a picture is worked out. The work is shared
+       out on threads of the queue's own, as many as it wants whatever others do: so one that's slow or never ends holds up only itself. */
+    _thread = dispatch_queue_create("com.apple.Metal.CommandQueue", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL_WITH_AUTORELEASE_POOL, QOS_CLASS_DEFAULT, 0));
+    _threads = dispatch_queue_create("com.apple.Metal.CommandQueue.work",
+                                     dispatch_queue_attr_make_with_overcommit(dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_CONCURRENT, QOS_CLASS_DEFAULT, 0), true));
     _order = [NSMutableArray array];
     /* (made empty and filled: a semaphore may not go away with less than it started with) */
     _slots = dispatch_semaphore_create(0);
@@ -180,6 +191,16 @@ events(void)
 }
 @end
 
+/* (private) How long one of a queue's buffers may run before it ends in MTLCommandBufferErrorTimeout; 0: as long as it takes, as from the
+   start. Honest work takes this device many times what it takes a GPU, so only who knows what they run should set it: a browser for its pages. */
+extern void FinchMTLCommandQueueSetTimeLimit(id<MTLCommandQueue> queue, NSTimeInterval seconds);
+void
+FinchMTLCommandQueueSetTimeLimit(id<MTLCommandQueue> queue, NSTimeInterval seconds)
+{
+    if ([(id)queue isKindOfClass:FinchMTLCommandQueue.class])
+        ((FinchMTLCommandQueue *)queue)->_limit = seconds > 0 ? (uint64_t)(MIN(seconds, 1e9) * 1e9) : 0;
+}
+
 /* --- command buffers --- */
 
 @implementation FinchMTLCommandBuffer {
@@ -196,6 +217,7 @@ events(void)
     CFTimeInterval _start, _end;
     BOOL _retained, _finished, _scheduledDone, _allDone;
     MTLCommandBufferErrorOption _options;
+    SoftRun _run;
     __weak FinchMTLEncoder *_encoder;
 }
 @synthesize label = _label;
@@ -297,11 +319,25 @@ unfinished(void)
     dispatch_once(&once, ^{ all = [NSMutableArray array]; });
     return all;
 }
-+ (void)afterCommittedWork:(dispatch_block_t)block
+/* Whether it may draw in a texture, as far as it says. */
+- (BOOL)uses:(FinchMTLTexture *)texture
+{
+    if (!_retained)
+        return YES;
+    @synchronized(_kept) {
+        for (id each in _kept)
+            if (each == texture || ([each isKindOfClass:FinchMTLTexture.class] && texture.iosurface && ((FinchMTLTexture *)each).iosurface == texture.iosurface))
+                return YES;
+    }
+    return NO;
+}
++ (void)afterCommittedWorkOn:(FinchMTLTexture *)texture do:(dispatch_block_t)block
 {
     dispatch_group_t group = nil;
     @synchronized(unfinished()) {
         for (FinchMTLCommandBuffer *b in unfinished()) {
+            if (![b uses:texture])
+                continue;
             group = group ?: dispatch_group_create();
             dispatch_group_enter(group);
             b->_waiters = b->_waiters ?: [NSMutableArray array];
@@ -346,14 +382,20 @@ unfinished(void)
     for (id each in surfaces)
         IOSurfaceIncrementUseCount((__bridge IOSurfaceRef)each);
     _start = now();
+    uint64_t limit = _queue->_limit;
+    _run = (SoftRun){.threads = (__bridge void *)_queue->_threads, .until = limit ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + limit : 0};
+    soft_run_in(&_run);
     for (void (^work)(void) in _work) {
         /* (after an error, the rest of the buffer isn't run) */
+        if (soft_run_over(&_run))
+            [self failTimedOut];
         if (self.error)
             break;
         @autoreleasepool {
             work();
         }
     }
+    soft_run_in(NULL);
     [_work removeAllObjects];
     [_kept removeAllObjects];
     for (id each in surfaces)
@@ -444,7 +486,14 @@ unfinished(void)
 - (id<MTLBlitCommandEncoder>)blitCommandEncoderWithDescriptor:(MTLBlitPassDescriptor *)d { return [self blitCommandEncoder]; }
 - (void)encodeWaitForEvent:(id<MTLEvent>)event value:(uint64_t)value
 {
-    [self encode:^{ [(FinchMTLEvent *)event waitFor:value]; }];
+    __unsafe_unretained FinchMTLCommandBuffer *me = self;    /* (which runs this) */
+    [self encode:^{
+      /* (it's not the buffer's own time) */
+      uint64_t from = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+      [(FinchMTLEvent *)event waitFor:value];
+      if (me->_run.until)
+          me->_run.until += clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - from;
+    }];
 }
 - (void)encodeSignalEvent:(id<MTLEvent>)event value:(uint64_t)value
 {
@@ -461,7 +510,7 @@ unfinished(void)
 
 /* CAMetalLayer shows a drawable when what draws in it has run. */
 @implementation FinchMTLDevice (Presenting)
-- (void)_finchAfterCommittedWork:(dispatch_block_t)block { [FinchMTLCommandBuffer afterCommittedWork:block]; }
+- (void)_finchAfterCommittedWorkOn:(id<MTLTexture>)texture do:(dispatch_block_t)block { [FinchMTLCommandBuffer afterCommittedWorkOn:(FinchMTLTexture *)texture do:block]; }
 @end
 
 /* --- encoders --- */

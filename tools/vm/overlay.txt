@@ -387,6 +387,10 @@ build/userland/finch-metal-files-test /usr/local/bin/finch-metal-files-test
 build/userland/finch-metal-missing-test /usr/local/bin/finch-metal-missing-test
 build/userland/finch-metal-texels-test /usr/local/bin/finch-metal-texels-test
 userland/tests/metal-texels-test.expected /usr/local/share/finch/metal-texels-test.expected
+build/userland/finch-metal-time-test /usr/local/bin/finch-metal-time-test
+userland/tests/metal-time-test.expected /usr/local/share/finch/metal-time-test.expected
+build/userland/finch-metal-draws-test /usr/local/bin/finch-metal-draws-test
+userland/tests/metal-draws-test.expected /usr/local/share/finch/metal-draws-test.expected
 userland/tests/metal-missing-test.expected /usr/local/share/finch/metal-missing-test.expected
 build/userland/finch-metal-mac2-test /usr/local/bin/finch-metal-mac2-test
 build/userland/finch-mps-core-test /usr/local/bin/finch-mps-core-test

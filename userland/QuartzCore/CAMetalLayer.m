@@ -16,9 +16,9 @@
 - (void)_finchWillChange:(NSString *)key;
 @end
 
-/* What Finch's own device answers: runs a block when all that's committed now has run. */
+/* What Finch's own device answers: runs a block when all that's committed now and uses a texture has run. */
 @interface NSObject (FinchMetalDevice)
-- (void)_finchAfterCommittedWork:(dispatch_block_t)block;
+- (void)_finchAfterCommittedWorkOn:(id)texture do:(dispatch_block_t)block;
 /* (and its textures) */
 - (void)_finchIsDrawable:(BOOL)framebufferOnly;
 @end
@@ -96,17 +96,17 @@ __attribute__((visibility("default")))
     /* (what draws in it may still be running) */
     void (^show)(void) = ^{ [_layer _finchPresent:self]; };
     id device = [_layer device];
-    if (![device respondsToSelector:@selector(_finchAfterCommittedWork:)])
+    if (![device respondsToSelector:@selector(_finchAfterCommittedWorkOn:do:)])
         show();
     else if ([_layer presentsWithTransaction]) {
         /* (it belongs to the caller's transaction) */
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
-        [device _finchAfterCommittedWork:^{ dispatch_semaphore_signal(done); }];
+        [device _finchAfterCommittedWorkOn:self.texture do:^{ dispatch_semaphore_signal(done); }];
         dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
         dispatch_release(done);
         show();
     } else
-        [device _finchAfterCommittedWork:show];
+        [device _finchAfterCommittedWorkOn:self.texture do:show];
 }
 
 - (void)presentAtTime:(CFTimeInterval)time

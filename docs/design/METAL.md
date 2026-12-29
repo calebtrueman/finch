@@ -150,6 +150,10 @@ itself and is refused. `metal-limits-test` has two such programs among 24 at onc
   go through the fragment function, and what comes out is tested, blended and stored. Tests come before the function
   unless it discards, writes memory, or answers a depth, a stencil or a mask. When the function reads the targets, or
   has something in a raster order group, a quad waits until the ones before it at its place have left the function; which group doesn't matter.
+- Small draws of a pass wait for each other: their vertices are run side by side, and each tile then has all their primitives, in the draws' order. What writes to memory,
+  patches, and draws of 32,768 vertices and more run by themselves, after those before them. A barrier ends the waiting, as the pass does.
+- Each queue shares its buffers' work out on threads of its own, so one with work that's slow or never ends doesn't take them from the others. They run at the default
+  quality of service, below the window server and an app's main thread. A drawable is shown when the buffers that use its texture have run, whatever else there is.
 - Every access to memory is checked against the buffers there are: outside them reads are 0 and writes do nothing.
 - Metal leaves some results open; there the interpreter does what the M4 does, found by measuring it: weights of
   1/256 for filters, explicit levels in steps of 1/64, the lengths and the logarithm for levels from gradients (and
@@ -207,8 +211,14 @@ itself and is refused. `metal-limits-test` has two such programs among 24 at onc
 - In a pass of many layers the M4 resolves depth and stencil for the first only (colors for all). Finch resolves all.
 - macOS's compiler gives a `half`'s bits as a number when `quad_shuffle_rotate_up` and its like turned it round and it's made a `float`. Finch gives its value.
 - Arrays in threadgroup memory with an initializer hold it on Finch, and zeros on the M4.
-- A program that runs on is ended, and its command buffer fails with macOS's time-out error, after 10 seconds of a processor's time
-  for one group of threads. The next buffer runs; macOS may refuse some of a queue's after such an error.
+- A program that never ends is ended, and its command buffer fails with macOS's time-out error. After a second of a processor's time for one group of threads the
+  interpreter looks whether everything it works with is as it was some rounds before, with nothing written in between: then it can't end. What counts on without
+  repeating, or waits for memory to change, is ended after 10 seconds. Work that's only long runs to its end. The next buffer runs; macOS may refuse some of a queue's
+  after such an error.
+- Who runs programs it doesn't know, as a browser does, can set how long a queue's buffers may take: `FinchMTLCommandQueueSetTimeLimit(queue, seconds)`, a private export
+  beside `FinchMTLCreateSoftwareDevice`. It's time on the clock from the buffer's start, without what it waits for events, and ends in the same error.
+- Where three faces of a cube meet a filter takes the texel of the face across x for the one that's missing, as the M4 does, and for formats of fixed point 3/8 of that and 5/16 of each other.
+- `sin` and `cos` are right to the last bit or nearly, as on the M4, but not the same bit: noise functions that multiply them by 43758 differ in a few pixels.
 - Notes that show a line of the library show Finch's, whose lines and places are its own.
 
 ## What shaders can't use yet
@@ -461,6 +471,8 @@ of MetalPerformanceShaders, without asking, may miss a class.
 - `metal-texels-test` (Finch only): sampling, reading and writing a wave at once gives the bits that going thread by thread gives, for 23 formats, all ways of
   addressing and filtering, swizzles, levels, and coordinates that are far away or no number. Blending, depth
   tests and resolves are held against the general ways too.
+- `metal-draws-test` (Finch only): 400 small draws of all kinds in a pass leave the same colors, depths, stencils, counts and memory as with a barrier after each.
+- `metal-time-test` (Finch only): what never ends is stopped, what's long isn't, limits are kept, and other queues go on meanwhile.
 - `finch-metal-bench` isn't a test: it says how long ordinary frames take.
 - `metal-claims-test`: what the feature queries promise: read-write textures of 18 formats, a thousand textures through one argument buffer, levels, interpolants, barycentric coordinates.
 - `metal-start-test`: what apps do beside drawing as they start: capture scopes, libraries that aren't there, binary archives, encoders for a binding, the stage-in region from a buffer.

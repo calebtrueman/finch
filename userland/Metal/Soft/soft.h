@@ -170,6 +170,14 @@ typedef struct {
 } SoftGrid;
 /* What's wrong when a kernel gets its attributes from there (NULL: from nowhere): false, and it's said. */
 bool soft_program_check_stage_in(const SoftProgram *program, const SoftStageIn *in, char *error, size_t error_size);
+/* How long work may go on, and on which threads it's shared out. What a thread starts is under what it was given last. */
+typedef struct {
+    void *threads;               /* a concurrent dispatch queue; NULL: any */
+    uint64_t until;              /* CLOCK_UPTIME_RAW, in ns; 0: there's no limit. (What never ends is found all the same, if it can be.) */
+    bool over;                   /* (written) */
+} SoftRun;
+void soft_run_in(SoftRun *run);  /* NULL: no longer */
+bool soft_run_over(SoftRun *run);
 /* Runs a kernel over a grid, on all CPUs; returns when it's done. */
 /* False: it ran for too long, and was stopped. */
 bool soft_dispatch(const SoftProgram *program, const SoftArguments *arguments, const SoftGrid *grid);
@@ -233,8 +241,14 @@ typedef struct {
     uint32_t factor_stride, points;                      /* bytes from an instance's to the next's; control points a patch */
     float factor_scale;
 } SoftDrawCall;
-bool soft_draw(const SoftPipeline *pipeline, const SoftTargets *targets, const SoftDrawState *state, const SoftArguments *vertex,
-               const SoftArguments *fragment, const SoftDrawCall *call);
+/* A pass's draws. Small ones may wait until there are more, or until they're to be finished; it looks as if they had run one after another.
+   Everything given lasts until then, except the call, and the arguments if they're said not to. Both answers are false when one ran for too long. */
+typedef struct SoftDraws SoftDraws;
+SoftDraws *soft_draws_new(const SoftTargets *targets);
+bool soft_draws_add(SoftDraws *draws, const SoftPipeline *pipeline, const SoftDrawState *state, const SoftArguments *vertex,
+                    const SoftArguments *fragment, const SoftDrawCall *call, bool arguments_last);
+bool soft_draws_finish(SoftDraws *draws);
+void soft_draws_free(SoftDraws *draws);
 /* (Unlike a depth that's drawn, one that's cleared to is rounded down in 16 bits.) */
 void soft_clear(const SoftTarget *target, uint32_t width, uint32_t height, uint32_t layers, const SoftTexel *value);
 /* One sample from several: the mean for colours; for depth, sample 0, the least or the most (MTLMultisampleDepthResolveFilter); for stencil,
