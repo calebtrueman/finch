@@ -407,6 +407,9 @@ build/userland/finch-keylayout-test /usr/local/bin/finch-keylayout-test
 build/userland/finch-keylayouts-test /usr/local/bin/finch-keylayouts-test
 build/userland/finch-appkit-statusbar-test /usr/local/bin/finch-appkit-statusbar-test
 build/userland/finch-contacts-test /usr/local/bin/finch-contacts-test
+build/userland/finch-eventkit-test /usr/local/bin/finch-eventkit-test
+build/userland/finch-eventkit-swift-test /usr/local/bin/finch-eventkit-swift-test
+build/userland/finch-eventkit-store-test /usr/local/bin/finch-eventkit-store-test
 build/userland/finch-contacts-search-links-test /usr/local/bin/finch-contacts-search-links-test
 build/userland/finch-contacts-search-links-swift-test /usr/local/bin/finch-contacts-search-links-swift-test
 build/userland/finch-accounts-test /usr/local/bin/finch-accounts-test

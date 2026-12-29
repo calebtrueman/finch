@@ -41,7 +41,7 @@
 
 **What apps ask of the system:** [CoreServices](design/CORESERVICES.md) ·
 [AppIntents](design/APPINTENTS.md) · [Intents](design/INTENTS.md) ·
-[contacts, search and links](design/CONTACTS-SEARCH-LINKS.md) · [CloudKit](design/CLOUDKIT.md) ·
+[contacts, search and links](design/CONTACTS-SEARCH-LINKS.md) · [EventKit](design/EVENTKIT.md) · [CloudKit](design/CLOUDKIT.md) ·
 [GameController](design/GAMECONTROLLER.md) · [GameKit](design/GAMEKIT.md) · [StoreKit](design/STOREKIT.md) ·
 [small frameworks](design/SMALL-FRAMEWORKS.md)
 

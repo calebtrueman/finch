@@ -264,6 +264,8 @@ steps=(
     # its views (needs SwiftUI and StoreKit)
     "_StoreKit_SwiftUI|userland/_StoreKit_SwiftUI/build.sh"
     "Contacts|userland/Contacts/build.sh"
+    # Calendars and reminders, in a store of Finch's own.
+    "EventKit|userland/EventKit/build.sh"
     # Intents value objects and local interaction donations; Siri remains unavailable.
     "Intents|userland/Intents/build.sh"
     # Timeline data and the no-host WidgetCenter API.

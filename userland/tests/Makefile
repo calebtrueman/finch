@@ -1925,6 +1925,20 @@ $(OUT)/finch-contacts-test: contacts-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework Contacts -framework Foundation
 
+# EventKit: rules and unsaved objects, and the Swift half (diff host and VM runs); the store
+# in a fresh home (Finch-only).
+all: $(OUT)/finch-eventkit-test $(OUT)/finch-eventkit-swift-test $(OUT)/finch-eventkit-store-test
+$(OUT)/finch-eventkit-test: eventkit-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -Wno-objc-method-access -o $@ $< \
+	    -framework EventKit -framework CoreLocation -framework CoreGraphics -framework Foundation
+$(OUT)/finch-eventkit-store-test: eventkit-store-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework EventKit -framework Foundation
+$(OUT)/finch-eventkit-swift-test: eventkit-swift-test.swift
+	@mkdir -p $(OUT)
+	xcrun -sdk macosx swiftc -target arm64e-apple-macos26.0 -swift-version 6 -O -o $@ $<
+
 # Accounts: the store as a Mac with no Internet accounts answers (diff host and VM runs).
 $(OUT)/finch-accounts-test: accounts-test.m
 	@mkdir -p $(OUT)
