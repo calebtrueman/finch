@@ -34,6 +34,7 @@
 #include <pthread.h>
 #include <pwd.h>
 #include <stdio.h>
+#include <sys/socket.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
@@ -648,7 +649,8 @@ OSStatus AuthorizationExecuteWithPrivileges(AuthorizationRef authorization, cons
 		return errAuthorizationSuccess;
 	}
 	int fds[2];
-	if (communicationsPipe && pipe(fds) < 0)
+	/* (both ways, as authd's: the caller may have something to tell the tool) */
+	if (communicationsPipe && socketpair(AF_UNIX, SOCK_STREAM, 0, fds) < 0)
 		return errAuthorizationToolExecuteFailure;
 	pid_t pid = fork();
 	if (pid < 0)

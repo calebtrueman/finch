@@ -38,7 +38,7 @@
 
 #define ACCOUNT_UPDATE_HELPER "/usr/libexec/finch-account-update"
 
-static int run_helper(char *const argv[], const char *auth, const char *password);
+static int run_helper(char *const argv[], const char *auth, const char *password, const char *new_password);
 
 const CFStringRef kODErrorDomainFramework = CFSTR("com.apple.OpenDirectory");
 const ODRecordType kODRecordTypeUsers = CFSTR("dsRecTypeStandard:Users");
@@ -190,7 +190,7 @@ bool ODRecordVerifyPassword(ODRecordRef record, CFStringRef password, CFErrorRef
         ok = at_password_verify(pass, pw->pw_passwd ? pw->pw_passwd : "*");
     } else {
         char *argv[] = { "finch-account-update", "--verify", NULL };
-        ok = run_helper(argv, name, pass) == 0;
+        ok = run_helper(argv, name, pass, NULL) == 0;
     }
     at_secure_clear(pass, sizeof(pass));
     if (!ok) set_error(error, kODErrorCredentialsInvalid, CFSTR("Credentials could not be verified"));
@@ -287,17 +287,33 @@ bool ODRecordSetNodeCredentials(ODRecordRef record, CFStringRef username, CFStri
 }
 
 /* A user's password changed, in the account files (root's): by root, with or without the
-   old password, which must verify when given. */
+   old password, which must verify when given. For anyone else the helper does it: their own with the
+   old one, another's with an administrator's credentials (ODRecordSetNodeCredentials). */
 bool ODRecordChangePassword(ODRecordRef record, CFStringRef oldPassword, CFStringRef newPassword, CFErrorRef *error) {
     char name[256], old[AT_PASSWORD_MAX + 1] = {0}, new[AT_PASSWORD_MAX + 1] = {0}, message[256] = {0};
     bool ok = false;
-    if (geteuid() != 0) {
-        set_error(error, kODErrorCredentialsNotAuthorized, CFSTR("Changing a password here needs root; use passwd"));
-        return false;
-    }
     if (!CFEqual(record->type, kODRecordTypeUsers) || !c_name(record->name, name, sizeof(name)) ||
         !c_name(newPassword, new, sizeof(new)) || (oldPassword && !c_name(oldPassword, old, sizeof(old)))) {
         set_error(error, kODErrorCredentialsInvalid, CFSTR("Credentials could not be verified"));
+        goto done;
+    }
+    if (geteuid() != 0) {
+        const struct __ODRecord *r = (const struct __ODRecord *)record;
+        char auth[256];
+        char *argv[] = { "finch-account-update", "--password", name, NULL };
+        if (!oldPassword && (!r->auth_name || !r->auth_password || !c_name(r->auth_name, auth, sizeof(auth)))) {
+            set_error(error, kODErrorCredentialsNotAuthorized, CFSTR("Not authorized to change this password"));
+            goto done;
+        }
+        if (!at_password_is_acceptable(new)) {
+            set_error(error, kODErrorCredentialsPasswordQualityFailed, CFSTR("The password is too short"));
+            goto done;
+        }
+        int status = run_helper(argv, oldPassword ? name : auth, oldPassword ? old : r->auth_password, new);
+        ok = status == 0;
+        if (!ok)
+            set_error(error, status == 2 ? kODErrorCredentialsInvalid : kODErrorCredentialsServerError,
+                CFSTR("The password could not be changed"));
         goto done;
     }
     struct at_store store = { .directory_fd = -1 };
@@ -427,7 +443,7 @@ static bool parse_id(CFStringRef s, uint32_t *out) {
 
 /* Run the helper as the caller with a name and password on its input: its
    exit status (0 done, 2 not authorized), or -1 if it didn't run. */
-static int run_helper(char *const argv[], const char *auth, const char *password) {
+static int run_helper(char *const argv[], const char *auth, const char *password, const char *new_password) {
     int input[2];
     if (pipe(input) != 0) return -1;
     posix_spawn_file_actions_t actions;
@@ -446,6 +462,7 @@ static int run_helper(char *const argv[], const char *auth, const char *password
     /* The credentials: a name and a password, each ending in a NUL. */
     (void)!write(input[1], auth, strlen(auth) + 1);
     (void)!write(input[1], password, strlen(password) + 1);
+    if (new_password) (void)!write(input[1], new_password, strlen(new_password) + 1);
     close(input[1]);
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
@@ -460,7 +477,7 @@ static bool update_through_helper(struct __ODRecord *r, const char *name, char *
     int argc = 2;
     for (int i = 0; assignments[i] && argc < 15; i++) argv[argc++] = assignments[i];
     argv[argc] = NULL;
-    int status = run_helper(argv, auth, r->auth_password ? r->auth_password : "");
+    int status = run_helper(argv, auth, r->auth_password ? r->auth_password : "", NULL);
     if (status != 0) {
         bool denied = status == 2;
         set_error(error, denied ? kODErrorCredentialsNotAuthorized : kODErrorCredentialsServerError,

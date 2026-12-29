@@ -35,9 +35,9 @@ $(ACCOUNTCTL): accountctl.c $(ACCOUNT_HEADERS) $(LIB)
 	$(CC) $(CFLAGS) -I. -o $@ accountctl.c -L$(LIB_DIR) -lfinchaccount
 	codesign -f -s - $@ 2>/dev/null
 
-$(ACCOUNT_UPDATE): finch-account-update.c $(ACCOUNT_HEADERS) $(LIB)
+$(ACCOUNT_UPDATE): finch-account-update.c ../finch-setup/first_account.c ../finch-setup/first_account.h $(ACCOUNT_HEADERS) $(LIB)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -I. -o $@ finch-account-update.c -L$(LIB_DIR) -lfinchaccount
+	$(CC) $(CFLAGS) -I. -o $@ finch-account-update.c ../finch-setup/first_account.c -L$(LIB_DIR) -lfinchaccount
 	codesign -f -s - -i org.finch.account-update $@ 2>/dev/null
 
 $(TEST_LIB): $(ACCOUNT_SOURCES) $(ACCOUNT_HEADERS) $(COMMONCRYPTO_LIB)

@@ -658,6 +658,15 @@ arguments):
 - anything else, including a wrong password (after a second's delay), is
   refused.
 
+It also sets passwords and makes accounts, for Settings (2026-12-28). With
+`--password NAME` a person sets their own password with the old one, and an
+administrator's password sets anyone's; `ODRecordChangePassword` uses it when the
+caller isn't root. With `--create NAME` an administrator's password, or root
+(which is how authd runs it), makes an account and its home, as the first
+account's is made (`finch-setup/first_account.c`). New passwords come on its input
+too, and keep the rule of 12 characters or more. The login keychain isn't the
+helper's: Settings gives it the new password, as `passwd` does through PAM.
+
 Non-root password checks (`ODRecordVerifyPassword`, `ODRecordSetNodeCredentials`)
 use the helper's `--verify` mode, since only root reads password hashes. The VM
 image now has `/etc/shells`, as the release does.

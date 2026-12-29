@@ -150,12 +150,34 @@ run(char *const argv[])
 	return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
+bool
+person_create(const char *full, const char *account, const char *password, bool administrator,
+    char *error, size_t error_size)
+{
+	struct at_store store = { .directory_fd = -1 };
+	char root[PATH_MAX], home[PATH_MAX];
+	bool made = false;
+
+	snprintf(home, sizeof(home), "/Users/%s", account);
+	if (!home_root(root, sizeof(root))) {
+		snprintf(error, error_size, "there's no folder for homes at /Users");
+	} else if (at_store_open_default(&store, error, error_size) == 0 &&
+	    at_store_create_user_with_home_root(&store, account, free_uid(), STAFF_GID, full,
+	        home, "/bin/zsh", password, root, error, error_size) == 0 &&
+	    (!administrator || at_store_add_group_member(&store, "admin", account, error, error_size) == 0)) {
+		made = true;
+	}
+	if (store.directory_fd >= 0) {
+		at_store_close(&store);
+	}
+	return made;
+}
+
 enum first_account_result
 first_account_create(const char *full, const char *account, const char *password, const char *computer,
     bool *named, char *error, size_t error_size)
 {
-	struct at_store store = { .directory_fd = -1 };
-	char root[PATH_MAX], home[PATH_MAX], local[64];
+	char local[64];
 	enum first_account_result result = FIRST_ACCOUNT_FAILED;
 
 	/* (held until the account is made: the other screen then sees it) */
@@ -164,17 +186,8 @@ first_account_create(const char *full, const char *account, const char *password
 		if (lock >= 0) close(lock);
 		return FIRST_ACCOUNT_EXISTS;
 	}
-	snprintf(home, sizeof(home), "/Users/%s", account);
-	if (!home_root(root, sizeof(root))) {
-		snprintf(error, error_size, "there's no folder for homes at /Users");
-	} else if (at_store_open_default(&store, error, error_size) == 0 &&
-	    at_store_create_user_with_home_root(&store, account, free_uid(), STAFF_GID, full,
-	        home, "/bin/zsh", password, root, error, error_size) == 0 &&
-	    at_store_add_group_member(&store, "admin", account, error, error_size) == 0) {
+	if (person_create(full, account, password, true, error, error_size)) {
 		result = FIRST_ACCOUNT_MADE;
-	}
-	if (store.directory_fd >= 0) {
-		at_store_close(&store);
 	}
 	if (lock >= 0) close(lock);
 	if (result == FIRST_ACCOUNT_MADE) {

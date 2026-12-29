@@ -216,6 +216,44 @@ main(int argc, char *argv[])
 	CHECK(run_as(USER, ADMIN_PASSWORD "\n", (char *[]){ "/usr/bin/chsh", "-u", ADMIN, "-s", "/bin/zsh", OTHER,
 	    NULL }) == 0 && !strcmp(field(OTHER, 's'), "/bin/zsh"), "an administrator's password changes another account");
 
+	/* Passwords: one's own with the old one, another's with an administrator's. */
+#define HELPER "/usr/libexec/finch-account-update"
+#define NEW_PASSWORD "Finch chpass newer 2026"
+#define HELPER_NEW(name, password, new) name "\0" password "\0" new, sizeof(name "\0" password "\0" new)
+#define VERIFIES(name, password) (run_as_bytes(USER, HELPER_INPUT(name, password), (char *[]){ HELPER, "--verify", NULL }) == 0)
+	char *own[] = { HELPER, "--password", USER, NULL }, *others[] = { HELPER, "--password", OTHER, NULL };
+	CHECK(run_as_bytes(USER, HELPER_NEW(USER, "wrong password 2026", NEW_PASSWORD), own) == 2 && VERIFIES(USER, USER_PASSWORD),
+	    "a new password isn't set with a wrong old one");
+	CHECK(run_as_bytes(USER, HELPER_NEW(USER, USER_PASSWORD, "short"), own) == 1 && VERIFIES(USER, USER_PASSWORD),
+	    "nor when it's too short");
+	CHECK(run_as_bytes(USER, HELPER_NEW(USER, USER_PASSWORD, NEW_PASSWORD), own) == 0 && VERIFIES(USER, NEW_PASSWORD) &&
+	    !VERIFIES(USER, USER_PASSWORD), "one's own password, with the old one");
+	CHECK(run_as_bytes(USER, HELPER_NEW(USER, NEW_PASSWORD, NEW_PASSWORD), others) == 2 && VERIFIES(OTHER, OTHER_PASSWORD),
+	    "another's password isn't one's to set");
+	CHECK(run_as_bytes(USER, HELPER_NEW(OTHER, OTHER_PASSWORD, NEW_PASSWORD), others) == 2 && VERIFIES(OTHER, OTHER_PASSWORD),
+	    "nor with that account's own password");
+	CHECK(run_as_bytes(USER, HELPER_NEW(ADMIN, ADMIN_PASSWORD, NEW_PASSWORD), others) == 0 && VERIFIES(OTHER, NEW_PASSWORD),
+	    "an administrator's password sets another's");
+
+	/* New accounts: an administrator's to make. */
+#define MADE "chptestmade"
+	char *make[] = { HELPER, "--create", MADE, "full=Made Here", NULL }, *taken[] = { HELPER, "--create", OTHER, "full=Taken", NULL };
+	char *odd[] = { HELPER, "--create", "Odd Name", "full=Odd", NULL };
+	CHECK(run_as_bytes(USER, HELPER_NEW(USER, NEW_PASSWORD, NEW_PASSWORD), make) == 2 && getpwnam(MADE) == NULL,
+	    "an ordinary user makes no accounts");
+	CHECK(run_as_bytes(USER, HELPER_NEW(ADMIN, ADMIN_PASSWORD, NEW_PASSWORD), taken) == 1, "a name that is taken is refused");
+	CHECK(run_as_bytes(USER, HELPER_NEW(ADMIN, ADMIN_PASSWORD, NEW_PASSWORD), odd) == 1, "and one that can't be an account's");
+	CHECK(run_as_bytes(USER, HELPER_NEW(ADMIN, ADMIN_PASSWORD, "short"), make) == 1 && getpwnam(MADE) == NULL, "and a short password");
+	CHECK(run_as_bytes(USER, HELPER_NEW(ADMIN, ADMIN_PASSWORD, NEW_PASSWORD), make) == 0 && VERIFIES(MADE, NEW_PASSWORD) &&
+	    !strcmp(field(MADE, 'g'), "Made Here") && !strcmp(field(MADE, 's'), "/bin/zsh"), "an administrator's password makes an account");
+	struct passwd *made = getpwnam(MADE);
+	CHECK(made && stat(made->pw_dir, &st) == 0 && st.st_uid == made->pw_uid && (st.st_mode & 07777) == 0700, "with its own home");
+	struct group *admins = getgrnam("admin");
+	bool among = false;
+	for (char **m = admins ? admins->gr_mem : NULL; m && *m; m++)
+		among |= !strcmp(*m, MADE);
+	CHECK(!among, "that isn't an administrator");
+
 	/* Root: no password, and the ids and home too. */
 	set_editor("Uid [#]:=6530|Home directory:=/Users/chptestother");
 	CHECK(run_as(NULL, "", (char *[]){ "/usr/bin/chpass", OTHER, NULL }) == 0 && !strcmp(field(OTHER, 'u'), "6530") &&

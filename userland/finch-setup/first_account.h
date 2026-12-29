@@ -20,6 +20,10 @@ bool first_account_name_valid(const char *name);
 void first_account_suggest_name(const char *full, char *out, size_t size);
 void first_account_computer_name(const char *full, char *out, size_t size);
 
+/* Make a person's account and home, with the next free uid; an administrator's when asked. */
+bool person_create(const char *full, const char *account, const char *password, bool administrator,
+    char *error, size_t error_size);
+
 enum first_account_result { FIRST_ACCOUNT_MADE, FIRST_ACCOUNT_EXISTS, FIRST_ACCOUNT_FAILED };
 
 /* Make it, an administrator, and name the computer (*named: that worked). Only when there is
