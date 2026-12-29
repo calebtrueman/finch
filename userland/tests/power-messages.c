@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 /*
- * For instrumentbar-test: the system's power messages, without the system. Loaded into the bar
- * (DYLD_INSERT_LIBRARIES), it answers IORegisterForSystemPower and IOAllowPowerChange itself, so the bar has
- * nothing to do with the computer's own power management and nothing sleeps. SIGUSR2 is the message that
+ * For instrumentbar-test: the system's power messages, without the system. Linked into the test's own build of the
+ * bar (finch-instrumentbar-powerless), these stand in for IOKit's IORegisterForSystemPower and IOAllowPowerChange, so
+ * it has nothing to do with the computer's own power management and nothing sleeps. (A library inserted into the
+ * bar that is shipped would have no effect in the VM, where that is a platform binary.) SIGUSR2 is the message that
  * the system will sleep; what the bar answers, and whether the screen was locked by then, goes to the
  * file FINCH_TEST_POWER.
  */
@@ -23,8 +24,8 @@ enum { kConnection = 0x7e57, kMessage = 0x51ee9 };
 static IOServiceInterestCallback answer;
 static void *context;
 
-static io_connect_t
-fake_register(void *refcon, IONotificationPortRef *port, IOServiceInterestCallback callback, io_object_t *notifier)
+io_connect_t
+IORegisterForSystemPower(void *refcon, IONotificationPortRef *port, IOServiceInterestCallback callback, io_object_t *notifier)
 {
     answer = callback;
     context = refcon;
@@ -38,8 +39,8 @@ fake_register(void *refcon, IONotificationPortRef *port, IOServiceInterestCallba
     return kConnection;
 }
 
-static IOReturn
-fake_allow(io_connect_t connection, intptr_t message)
+IOReturn
+IOAllowPowerChange(io_connect_t connection, intptr_t message)
 {
     FWSInputState st;
     bool locked = FWSGetInputState(&st) && (st.flags & FWS_INPUT_LOCKED);
@@ -48,7 +49,3 @@ fake_allow(io_connect_t connection, intptr_t message)
     fclose(f);
     return kIOReturnSuccess;
 }
-
-__attribute__((used, section("__DATA,__interpose"))) static const struct {
-    const void *new, *old;
-} interposed[] = {{(const void *)fake_register, (const void *)IORegisterForSystemPower}, {(const void *)fake_allow, (const void *)IOAllowPowerChange}};

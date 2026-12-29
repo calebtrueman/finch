@@ -1059,11 +1059,12 @@ $(OUT)/finch-filemanager-test: filemanager-test.m desktop-test.h ../WindowServer
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework ImageIO ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 
 # The Instrument Bar's process, its launcher, and Reduce Motion (Finch-only, as above).
-$(OUT)/finch-power-messages.dylib: power-messages.c ../WindowServer/FinchWSProtocol.h
+# finch-instrumentbar-powerless is the bar, as it is shipped but for the system's power messages, which are the test's.
+$(OUT)/finch-instrumentbar-powerless: power-messages.c ../WindowServer/FinchWSProtocol.h $(wildcard ../shell/InstrumentBar/*.[mh]) ../shell/InstrumentBar/build.sh
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -dynamiclib -install_name /usr/local/bin/finch-power-messages.dylib -o $@ $< -framework IOKit -framework CoreFoundation ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
+	../shell/InstrumentBar/build.sh $(abspath $<) $(abspath $@)
 
-$(OUT)/finch-instrumentbar-test: instrumentbar-test.m desktop-test.h $(OUT)/finch-power-messages.dylib ../WindowServer/FinchWSProtocol.h
+$(OUT)/finch-instrumentbar-test: instrumentbar-test.m desktop-test.h $(OUT)/finch-instrumentbar-powerless ../WindowServer/FinchWSProtocol.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -o $@ $< -framework AppKit -framework ImageIO -framework IOKit -framework SystemConfiguration ../../build/root/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
 

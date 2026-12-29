@@ -145,6 +145,25 @@ status_of(pid_t p)
     return WIFEXITED(st) ? WEXITSTATUS(st) : -2;
 }
 
+/* The bar's application with the test's program in it, whose power messages are the test's (power-messages.c). */
+static NSString *
+powerless(NSString *path)
+{
+    char exe[4096], real[4096];
+    uint32_t size = sizeof exe;
+    _NSGetExecutablePath(exe, &size);
+    NSString *program = [[@(realpath(exe, real)) stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"finch-instrumentbar-powerless"];
+    NSString *app = [[[path stringByDeletingLastPathComponent] stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
+    NSString *copy = [home stringByAppendingPathComponent:@"InstrumentBar.app"], *in = [copy stringByAppendingPathComponent:@"Contents/MacOS/InstrumentBar"];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSError *e = nil;
+    if (![fm copyItemAtPath:app toPath:copy error:&e] || ![fm removeItemAtPath:in error:&e] || ![fm copyItemAtPath:program toPath:in error:&e]) {
+        printf("no bar for the test: %s\n", e.description.UTF8String);
+        exit(1);
+    }
+    return in;
+}
+
 /* How long the bar waits for an app that is asked to quit, from its next start: a minute, or when the test
    has one that won't answer, less. */
 static pid_t
@@ -156,15 +175,8 @@ start_bar(pid_t had, NSString *path, double patience)
     }
     NSString *file = [home stringByAppendingPathComponent:@"Library/Preferences/org.finch.InstrumentBar.plist"];
     [@{@"Applications" : @[ [home stringByAppendingPathComponent:@"Apps"] ], @"QuitTimeout" : @(patience)} writeToFile:file atomically:YES];
-    /* (its power messages are the test's: power-messages.c) */
-    char exe[4096], real[4096];
-    uint32_t size = sizeof exe;
-    _NSGetExecutablePath(exe, &size);
-    NSString *power = [[@(realpath(exe, real)) stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"finch-power-messages.dylib"];
-    setenv("DYLD_INSERT_LIBRARIES", power.fileSystemRepresentation, 1);
     setenv("FINCH_TEST_POWER", [home stringByAppendingPathComponent:@"power"].fileSystemRepresentation, 1);
     pid_t bar = start(path);
-    unsetenv("DYLD_INSERT_LIBRARIES");
     until(^BOOL { return window_at_level(NSMainMenuWindowLevel - 1, bar, NULL); });
     return bar;
 }
@@ -283,6 +295,7 @@ main(int argc, char **argv)
         pid_t p1 = start([one stringByAppendingPathComponent:@"Contents/MacOS/One"]);
         shown(@"One");
         show_menus(p1, YES, "no bar yet");
+        bar_path = powerless(bar_path);
         pid_t bar = start_bar(0, bar_path, 60);
         show_menus(p1, NO, "the bar came");
         __block FWSWindowInfo w = {0};

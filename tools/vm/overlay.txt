@@ -183,7 +183,7 @@ build/userland/finch-system-display-test /usr/local/bin/finch-system-display-tes
 userland/tests/system-display-test.expected /usr/local/share/finch/system-display-test.expected
 build/userland/finch-login-driver /usr/local/bin/finch-login-driver
 build/userland/finch-instrumentbar-test /usr/local/bin/finch-instrumentbar-test
-build/userland/finch-power-messages.dylib /usr/local/bin/finch-power-messages.dylib
+build/userland/finch-instrumentbar-powerless /usr/local/bin/finch-instrumentbar-powerless
 userland/tests/instrumentbar-test.expected /usr/local/share/finch/instrumentbar-test.expected
 build/userland/finch-filemanager-test /usr/local/bin/finch-filemanager-test
 userland/tests/filemanager-test.expected /usr/local/share/finch/filemanager-test.expected
