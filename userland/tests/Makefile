@@ -3170,4 +3170,4 @@ all: $(OUT)/finch-metal-dynamic-test
 $(OUT)/finch-metal-dynamic-test: metal-dynamic-test.m metal-device.h $(OUT)/metal-dynamic-test-lib.metallib $(OUT)/metal-dynamic-test-use.metallib
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -sectcreate __DATA lib $(OUT)/metal-dynamic-test-lib.metallib -sectcreate __DATA use $(OUT)/metal-dynamic-test-use.metallib -framework Metal -framework Foundation
 
-all: $(OUT)/finch-appearance-change-test $(OUT)/finch-appkit-popup-menu-test $(OUT)/finch-files-desktop-test $(OUT)/finch-settings-test
+all: $(OUT)/finch-appkit-tabs-window-test $(OUT)/finch-appearance-change-test $(OUT)/finch-appkit-popup-menu-test $(OUT)/finch-files-desktop-test $(OUT)/finch-settings-test
