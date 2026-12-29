@@ -27,6 +27,7 @@ serve(void *arg)
         ssize_t n = read(c, received[i], sizeof received[i] - 1);
         received[i][n > 0 ? n : 0] = 0;
         const char *r = i == 0 ? "HTTP/1.1 200 OK\r\nSet-Cookie: session=abc123; Path=/\r\nSet-Cookie: theme=dark; Path=/; HttpOnly\r\n"
+                                 "Set-Cookie: cart={\"a\": 1, \"b\": 2}; Path=/\r\n"
                                  "Content-Length: 2\r\nConnection: close\r\n\r\nok"
                                : "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
         write(c, r, strlen(r));
@@ -119,6 +120,9 @@ main(void)
         char line[256] = "";
         if (cookie)
             sscanf(cookie + 2, "%255[^\r]", line);
+        /* (each Set-Cookie line is one cookie, commas or not; macOS leaves out the space after such a comma) */
+        for (char *comma = strstr(line, ", "); comma; comma = strstr(comma + 1, ", "))
+            memmove(comma + 1, comma + 2, strlen(comma + 2) + 1);
         printf("first request had a cookie: %d\n", strcasestr(received[0], "\r\nCookie:") != NULL);
         printf("second request: %s\n", cookie ? line : "(no cookie)");
         printf("session storage: %lu cookies\n", (unsigned long)cfg.HTTPCookieStorage.cookies.count);

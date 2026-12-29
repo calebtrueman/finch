@@ -10,6 +10,8 @@
  * cookies that outlive the session in ~/Library/HTTPStorages/<bundle id>.cookies (a
  * property list: Finch's own format, not Apple's binary cookies).
  */
+#include <ctype.h>
+#include <time.h>
 #import <Foundation/Foundation.h>
 
 BOOL _FinchHostIsPublicSuffix(NSString *host); /* NSPublicSuffix.m */
@@ -38,37 +40,146 @@ NSNotificationName const NSHTTPCookieManagerCookiesChangedNotification = @"NSHTT
 NSNotificationName const NSHTTPCookieManagerAcceptPolicyChangedNotification = @"com.apple.Foundation.NSHTTPCookieManagerAcceptPolicyChanged";
 static NSString *const kHTTPOnly = @"HttpOnly";
 
-/* An HTTP date (RFC 1123, RFC 850 and asctime forms, and Netscape's dashes). */
-static NSDate *
-http_date(NSString *s)
+/* Reads up to `most` digits into *n; false when there are none, or more than that. */
+static bool
+number(const char **s, int most, int *n)
 {
-    static NSArray<NSDateFormatter *> *formats;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        NSMutableArray *a = [NSMutableArray array];
-        for (NSString *f in @[ @"EEE, dd MMM yyyy HH:mm:ss zzz", @"EEE, dd-MMM-yyyy HH:mm:ss zzz", @"EEEE, dd-MMM-yy HH:mm:ss zzz",
-                               @"EEE MMM d HH:mm:ss yyyy", @"EEE, dd-MMM-yy HH:mm:ss zzz", @"EEE, dd MMM yy HH:mm:ss zzz" ]) {
-            NSDateFormatter *d = [[NSDateFormatter alloc] init];
-            d.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
-            d.timeZone = [NSTimeZone timeZoneWithAbbreviation:@"GMT"];
-            d.dateFormat = f;
-            [a addObject:d];
-            [d release];
-        }
-        formats = [a copy];
-    });
-    s = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-    for (NSDateFormatter *f in formats) {
-        NSDate *d = [f dateFromString:s];
-        if (d)
-            return d;
+    int digits = 0;
+    for (*n = 0; isdigit((unsigned char)**s); (*s)++) {
+        if (++digits > most)
+            return false;
+        *n = *n * 10 + (**s - '0');
     }
-    return nil;
+    return digits > 0;
+}
+
+/* The word at *s as the index of its name: whole, or its first three letters. -1 when it's none. */
+static int
+name(const char **s, const char *const *names, int count, bool any_first)
+{
+    size_t n = 0;
+    while (isalpha((unsigned char)(*s)[n]))
+        n++;
+    for (int i = 0; i < count && n; i++) {
+        bool first = (*s)[0] == names[i][0] || (any_first && toupper((*s)[0]) == names[i][0]);
+        if (first && (n == 3 || n == strlen(names[i])) && !strncmp(*s + 1, names[i] + 1, n - 1)) {
+            *s += n;
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void
+skip(const char **s, const char *what)
+{
+    *s += strspn(*s, what);
+}
+
+/* h:mm, with or without seconds */
+static bool
+clock_time(const char **s, struct tm *t)
+{
+    if (!number(s, 2, &t->tm_hour) || *(*s)++ != ':' || !number(s, 2, &t->tm_min))
+        return false;
+    if (**s == ':') {
+        (*s)++;
+        if (!number(s, 2, &t->tm_sec))
+            return false;
+    }
+    return t->tm_hour < 24 && t->tm_min < 60 && t->tm_sec < 60;
+}
+
+/* Seconds east of Greenwich. A zone that isn't one of these counts as GMT (as on macOS). */
+static int
+zone(const char *s)
+{
+    static const struct { char name[4]; int hours; } zones[] = {
+        {"EST", -5}, {"EDT", -4}, {"CST", -6}, {"CDT", -5}, {"MST", -7}, {"MDT", -6}, {"PST", -8}, {"PDT", -7}};
+    if (*s == '+' || *s == '-') {
+        int d[4] = {0}, n = 0;
+        for (const char *c = s + 1; n < 4 && (isdigit((unsigned char)*c) || (*c == ':' && n)); c++)
+            if (*c != ':')
+                d[n++] = *c - '0';
+        int minutes = n == 1 ? d[0] * 60 : (d[0] * 10 + d[1]) * 60 + d[2] * 10 + d[3];
+        return *s == '-' ? -minutes * 60 : minutes * 60;
+    }
+    for (size_t i = 0; i < sizeof(zones) / sizeof(*zones); i++)
+        if (!strncmp(s, zones[i].name, 3) && !isalpha((unsigned char)s[3]))
+            return zones[i].hours * 3600;
+    return 0;
+}
+
+/* A cookie's date: "Mon, 01 Feb 2027 10:00:00 GMT", the same with dashes, with two digits of the year or without weekday,
+   seconds or zone, and C's "Mon Feb 1 10:00:00 2027". What is read and what isn't is as on macOS. */
+static NSDate *
+http_date(NSString *said)
+{
+    static const char *const days[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+    static const char *const months[] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
+    static const char *const space = " \t", *const dash = " \t-";
+    const char *s = said.UTF8String;
+    if (!s)
+        return nil;
+    struct tm t = {0};
+    int year;
+    skip(&s, space);
+    bool weekday = isalpha((unsigned char)*s);
+    if (weekday) {
+        if (name(&s, days, 7, false) < 0)
+            return nil;
+        skip(&s, space);
+        if (*s == ',')
+            s++;
+        skip(&s, space);
+    }
+    if (isdigit((unsigned char)*s)) {
+        if (!number(&s, 2, &t.tm_mday))
+            return nil;
+        skip(&s, dash);
+        if (isdigit((unsigned char)*s)) {
+            if (!number(&s, 2, &t.tm_mon))
+                return nil;
+            t.tm_mon--;
+        } else {
+            t.tm_mon = name(&s, months, 12, true);
+        }
+        skip(&s, dash);
+        if (!number(&s, 4, &year))
+            return nil;
+        skip(&s, space);
+        if (!clock_time(&s, &t))
+            return nil;
+    } else {
+        if (!weekday || (t.tm_mon = name(&s, months, 12, true)) < 0)
+            return nil;
+        skip(&s, space);
+        if (!number(&s, 2, &t.tm_mday))
+            return nil;
+        skip(&s, space);
+        if (!clock_time(&s, &t))
+            return nil;
+        skip(&s, space);
+        if (!number(&s, 4, &year))
+            return nil;
+    }
+    year += year < 1 || year > 99 ? 0 : year < 70 ? 2000 : 1900;
+    bool leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    static const int length[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (year < 1 || t.tm_mon < 0 || t.tm_mon > 11 || t.tm_mday < 1 || t.tm_mday > length[t.tm_mon] + (t.tm_mon == 1 && leap))
+        return nil;
+    skip(&s, space);
+    /* (timegm answers -1 for years long past. Days since 1 March of the year 0, whose leap day comes last:) */
+    int y = t.tm_mon < 2 ? year - 1 : year, m = (t.tm_mon + 10) % 12;
+    long day = 365L * y + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + t.tm_mday - 1 - 719468;
+    return [NSDate dateWithTimeIntervalSince1970:(double)(day * 86400 + t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec - zone(s))];
 }
 
 @implementation NSHTTPCookie {
     NSDictionary *_properties;
     NSDate *_expires;
+    @package
+    long _made; /* the second it was made in, not kept in files */
 }
 
 + (instancetype)cookieWithProperties:(NSDictionary<NSHTTPCookiePropertyKey, id> *)properties
@@ -137,6 +248,7 @@ true_property(NSDictionary *p, NSString *k)
         }
         if (_expires)
             p[NSHTTPCookieExpires] = _expires;
+        _made = time(NULL);
         _properties = [p copy];
     }
     return self;
@@ -208,23 +320,48 @@ true_property(NSDictionary *p, NSString *k)
                                       self.secure ? "TRUE" : "FALSE"];
 }
 
-/* Set-Cookie headers (possibly several folded into one with commas) into cookies. */
+/* Whether a header's text ends inside a date: "...; expires=Mon", before the comma after the weekday. */
+static BOOL
+ends_in_weekday(NSString *text)
+{
+    NSCharacterSet *space = NSCharacterSet.whitespaceCharacterSet;
+    NSRange semicolon = [text rangeOfString:@";" options:NSBackwardsSearch];
+    if (semicolon.location == NSNotFound)
+        return NO;
+    NSString *last = [text substringFromIndex:NSMaxRange(semicolon)];
+    NSRange equals = [last rangeOfString:@"="];
+    if (equals.location == NSNotFound ||
+        [[[last substringToIndex:equals.location] stringByTrimmingCharactersInSet:space] caseInsensitiveCompare:@"expires"] != NSOrderedSame)
+        return NO;
+    NSString *value = [[last substringFromIndex:NSMaxRange(equals)] stringByTrimmingCharactersInSet:space];
+    return value.length && [value rangeOfCharacterFromSet:space].location == NSNotFound;
+}
+
+/* Set-Cookie headers, several of which may have been joined with ", ", as one string for each cookie. A comma with no space after it
+   belongs to a value, as does any in a value that is quoted (as on macOS). */
 static NSArray<NSString *> *
 split_set_cookie(NSString *header)
 {
-    /* a comma starts a new cookie unless it sits in an Expires date ("Wed, 21 Oct ...") */
     NSMutableArray *out = [NSMutableArray array];
-    NSUInteger start = 0, n = [header length];
-    for (NSUInteger i = 0; i < n; i++) {
-        if ([header characterAtIndex:i] != ',')
+    NSUInteger start = 0, n = header.length;
+    if ([header rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location != NSNotFound)
+        return out;
+    while (start < n && ([header characterAtIndex:start] == ',' || [header characterAtIndex:start] == ' '))
+        start++;
+    for (NSUInteger i = start; i + 1 < n; i++) {
+        if ([header characterAtIndex:i] == '=' && [header characterAtIndex:i + 1] == '"' &&
+            [header rangeOfString:@";" options:0 range:NSMakeRange(start, i - start)].location == NSNotFound) {
+            NSRange close = [header rangeOfString:@"\"" options:0 range:NSMakeRange(i + 2, n - i - 2)];
+            if (close.location != NSNotFound)
+                i = close.location;
             continue;
-        NSString *before = [[header substringWithRange:NSMakeRange(start, i - start)] lowercaseString];
-        NSRange e = [before rangeOfString:@"expires=" options:NSBackwardsSearch];
-        if (e.location != NSNotFound && [before rangeOfString:@";" options:0 range:NSMakeRange(e.location, [before length] - e.location)].location ==
-                                            NSNotFound &&
-            [[before substringFromIndex:NSMaxRange(e)] rangeOfString:@" "].location == NSNotFound)
-            continue; /* the comma after the day of the week */
-        [out addObject:[header substringWithRange:NSMakeRange(start, i - start)]];
+        }
+        if ([header characterAtIndex:i] != ',' || ![NSCharacterSet.whitespaceCharacterSet characterIsMember:[header characterAtIndex:i + 1]])
+            continue;
+        NSString *before = [header substringWithRange:NSMakeRange(start, i - start)];
+        if (ends_in_weekday(before))
+            continue;
+        [out addObject:before];
         start = i + 1;
     }
     if (start < n)
@@ -259,6 +396,54 @@ attribute_domain(NSString *domain, NSString *host)
     return [@"." stringByAppendingString:domain];
 }
 
+/* The cookie a Set-Cookie line stands for, or nil. */
+NSHTTPCookie *
+_FinchCookieOfLine(NSString *line, NSURL *URL)
+{
+    NSArray *parts = [line componentsSeparatedByString:@";"];
+    NSString *pair = [parts[0] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    NSRange eq = [pair rangeOfString:@"="];
+    if (eq.location == NSNotFound)
+        return nil;
+    NSMutableDictionary *p = [NSMutableDictionary dictionary];
+    p[NSHTTPCookieName] = [[pair substringToIndex:eq.location] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    p[NSHTTPCookieValue] = [[pair substringFromIndex:NSMaxRange(eq)] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    p[NSHTTPCookiePath] = default_path(URL);
+    p[NSHTTPCookieDomain] = [[URL host] lowercaseString] ?: @"";
+    p[NSHTTPCookieOriginURL] = URL;
+    for (NSUInteger i = 1; i < [parts count]; i++) {
+        NSString *attr = [parts[i] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        NSRange e2 = [attr rangeOfString:@"="];
+        NSString *k = e2.location == NSNotFound ? attr : [attr substringToIndex:e2.location];
+        NSString *v = e2.location == NSNotFound ? @"" : [attr substringFromIndex:NSMaxRange(e2)];
+        k = [k stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        if ([k caseInsensitiveCompare:@"domain"] == NSOrderedSame && [v length]) {
+            p[NSHTTPCookieDomain] = attribute_domain(v, p[NSHTTPCookieDomain]);
+        } else if ([k caseInsensitiveCompare:@"path"] == NSOrderedSame && [v length]) {
+            p[NSHTTPCookiePath] = v; /* (one without a slash is kept, and matches nothing, as on macOS) */
+        } else if ([k caseInsensitiveCompare:@"expires"] == NSOrderedSame) {
+            NSDate *d = http_date(v);
+            if (d)
+                p[NSHTTPCookieExpires] = d;
+        } else if ([k caseInsensitiveCompare:@"max-age"] == NSOrderedSame) {
+            p[NSHTTPCookieMaximumAge] = v;
+        } else if ([k caseInsensitiveCompare:@"secure"] == NSOrderedSame) {
+            p[NSHTTPCookieSecure] = @"TRUE";
+        } else if ([k caseInsensitiveCompare:@"httponly"] == NSOrderedSame) {
+            p[kHTTPOnly] = @"TRUE";
+        } else if ([k caseInsensitiveCompare:@"samesite"] == NSOrderedSame) {
+            p[NSHTTPCookieSameSitePolicy] = [v lowercaseString];
+        } else if ([k caseInsensitiveCompare:@"version"] == NSOrderedSame) {
+            p[NSHTTPCookieVersion] = v;
+        } else if ([k caseInsensitiveCompare:@"comment"] == NSOrderedSame) {
+            p[NSHTTPCookieComment] = v;
+        }
+    }
+    NSHTTPCookie *c = [NSHTTPCookie cookieWithProperties:p];
+    /* (a secure cookie doesn't come over a connection that isn't) */
+    return c && (!c.secure || [[URL scheme] caseInsensitiveCompare:@"https"] == NSOrderedSame) ? c : nil;
+}
+
 /* One cookie, as a Set-Cookie header (or document.cookie) writes it. */
 + (NSHTTPCookie *)_cookieForSetCookieString:(NSString *)string forURL:(NSURL *)url partition:(NSString *)partition
 {
@@ -272,48 +457,8 @@ attribute_domain(NSString *domain, NSString *host)
         if ([key caseInsensitiveCompare:@"Set-Cookie"] != NSOrderedSame)
             continue;
         for (NSString *line in split_set_cookie(headerFields[key])) {
-            NSArray *parts = [line componentsSeparatedByString:@";"];
-            NSString *pair = [parts[0] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-            NSRange eq = [pair rangeOfString:@"="];
-            if (eq.location == NSNotFound)
-                continue;
-            NSMutableDictionary *p = [NSMutableDictionary dictionary];
-            p[NSHTTPCookieName] = [[pair substringToIndex:eq.location] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-            p[NSHTTPCookieValue] = [[pair substringFromIndex:NSMaxRange(eq)] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-            p[NSHTTPCookiePath] = default_path(URL);
-            p[NSHTTPCookieDomain] = [[URL host] lowercaseString] ?: @"";
-            p[NSHTTPCookieOriginURL] = URL;
-            for (NSUInteger i = 1; i < [parts count]; i++) {
-                NSString *attr = [parts[i] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-                NSRange e2 = [attr rangeOfString:@"="];
-                NSString *k = e2.location == NSNotFound ? attr : [attr substringToIndex:e2.location];
-                NSString *v = e2.location == NSNotFound ? @"" : [attr substringFromIndex:NSMaxRange(e2)];
-                k = [k stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-                if ([k caseInsensitiveCompare:@"domain"] == NSOrderedSame && [v length]) {
-                    p[NSHTTPCookieDomain] = attribute_domain(v, p[NSHTTPCookieDomain]);
-                } else if ([k caseInsensitiveCompare:@"path"] == NSOrderedSame && [v length]) {
-                    p[NSHTTPCookiePath] = v; /* (one without a slash is kept, and matches nothing, as on macOS) */
-                } else if ([k caseInsensitiveCompare:@"expires"] == NSOrderedSame) {
-                    NSDate *d = http_date(v);
-                    if (d)
-                        p[NSHTTPCookieExpires] = d;
-                } else if ([k caseInsensitiveCompare:@"max-age"] == NSOrderedSame) {
-                    p[NSHTTPCookieMaximumAge] = v;
-                } else if ([k caseInsensitiveCompare:@"secure"] == NSOrderedSame) {
-                    p[NSHTTPCookieSecure] = @"TRUE";
-                } else if ([k caseInsensitiveCompare:@"httponly"] == NSOrderedSame) {
-                    p[kHTTPOnly] = @"TRUE";
-                } else if ([k caseInsensitiveCompare:@"samesite"] == NSOrderedSame) {
-                    p[NSHTTPCookieSameSitePolicy] = [v lowercaseString];
-                } else if ([k caseInsensitiveCompare:@"version"] == NSOrderedSame) {
-                    p[NSHTTPCookieVersion] = v;
-                } else if ([k caseInsensitiveCompare:@"comment"] == NSOrderedSame) {
-                    p[NSHTTPCookieComment] = v;
-                }
-            }
-            NSHTTPCookie *c = [NSHTTPCookie cookieWithProperties:p];
-            /* (a secure cookie doesn't come over a connection that isn't) */
-            if (c && (!c.secure || [[URL scheme] caseInsensitiveCompare:@"https"] == NSOrderedSame))
+            NSHTTPCookie *c = _FinchCookieOfLine(line, URL);
+            if (c)
                 [cookies addObject:c];
         }
     }
@@ -643,9 +788,10 @@ path_matches(NSString *path, NSString *cookiePath)
             if (domain_matches(host, c.domain) && path_matches([URL path], c.path) && (!c.secure || secure))
                 [out addObject:c];
     }
-    /* longer paths first, as browsers send them */
+    /* as macOS sends them: longer paths first, then newer cookies, then by name */
     [out sortUsingComparator:^NSComparisonResult(NSHTTPCookie *a, NSHTTPCookie *b) {
-        return a.path.length > b.path.length ? NSOrderedAscending : a.path.length < b.path.length ? NSOrderedDescending : NSOrderedSame;
+        return a.path.length > b.path.length ? NSOrderedAscending : a.path.length < b.path.length ? NSOrderedDescending
+            : a->_made > b->_made ? NSOrderedAscending : a->_made < b->_made ? NSOrderedDescending : [a.name compare:b.name];
     }];
     return out;
 }

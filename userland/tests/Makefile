@@ -2812,6 +2812,10 @@ all: $(OUT)/finch-shared-objects-test
 $(OUT)/finch-shared-objects-test: shared-objects-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Foundation
+all: $(OUT)/finch-cookie-text-test
+$(OUT)/finch-cookie-text-test: cookie-text-test.m
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -fobjc-arc -o $@ $< -framework Foundation
 $(OUT)/finch-formatters2-test: formatters2-test.m
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -fobjc-arc -Wno-unused-parameter -o $@ $< -framework Foundation

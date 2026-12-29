@@ -82,6 +82,12 @@ main(void)
         check("regular expressions", ^{ return @[ [NSRegularExpression regularExpressionWithPattern:@"(\\d+) (\\w+)" options:0 error:NULL] ]; }, ^BOOL(NSArray *a, int t) {
           return NSEqualRanges([a[0] firstMatchInString:text options:0 range:NSMakeRange(0, text.length)].range, NSMakeRange(5, 6));
         });
+        NSURL *url = [NSURL URLWithString:@"https://a.example/"];
+        NSArray<NSString *> *written = @[ @"Mon, 01 Feb 2027 10:00:00 GMT", @"Mon, 01-Feb-2027 10:00:00 GMT", @"Monday, 01-Feb-27 10:00:00 GMT", @"Mon Feb 1 10:00:00 2027" ];
+        check("cookies", ^{ return @[]; }, ^BOOL(NSArray *a, int t) {
+          NSString *line = [@"a=b; expires=" stringByAppendingString:written[(NSUInteger)t % 4]];
+          return [[NSHTTPCookie cookiesWithResponseHeaderFields:@{@"Set-Cookie" : line} forURL:url].firstObject.expiresDate isEqual:when];
+        });
     }
     return 0;
 }

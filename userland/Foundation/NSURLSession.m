@@ -1494,6 +1494,7 @@ static __thread BOOL current_asks; /* whether what the cache has still counts: a
 /* HTTP's caching (NSURLCache.m) */
 typedef NS_ENUM(int, FinchCacheUse) { FinchCacheNothing, FinchCacheAnswers, FinchCacheAsk, FinchCacheMissing };
 FinchCacheUse _FinchCacheLook(NSURLCache *cache, NSURLRequest *request, NSURLRequestCachePolicy policy, NSCachedURLResponse **found, NSDictionary **validators);
+NSHTTPCookie *_FinchCookieOfLine(NSString *line, NSURL *url); /* NSHTTPCookie.m */
 void _FinchCacheKeep(NSURLCache *cache, NSURLRequest *request, NSHTTPURLResponse *response, NSData *body, NSCachedURLResponse *(^ask)(NSCachedURLResponse *));
 NSCachedURLResponse *_FinchCacheRenewed(NSURLCache *cache, NSURLRequest *request, NSCachedURLResponse *entry, NSHTTPURLResponse *said);
 
@@ -3080,7 +3081,8 @@ load(NSURLRequest *request, NSURLResponse **outResponse, NSError **outError)
         current_transaction_metrics = nil;
         if (jar && !code && !current_cookies_refused)
             for (NSString *line in setCookies) {
-                NSArray *said = [NSHTTPCookie cookiesWithResponseHeaderFields:@{@"Set-Cookie" : line} forURL:[r URL]];
+                NSHTTPCookie *one = _FinchCookieOfLine(line, [r URL]);
+                NSArray *said = one ? @[ one ] : @[];
                 if (hooks && hooks->cookies)
                     said = hooks->cookies(said);
                 NSURL *document = [r mainDocumentURL] ?: [request mainDocumentURL] ?: [r URL];
