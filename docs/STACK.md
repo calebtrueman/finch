@@ -5,7 +5,7 @@ What runs on Finch today, how the pieces fit, and where each one comes from.
 layers are cut this way, and the notes in [design/](README.md#design-notes) give each
 component's details and limits.
 
-**As of 2026-12-30.** Every commit that adds, replaces or removes a component updates this
+**As of 2026-12-31.** Every commit that adds, replaces or removes a component updates this
 page. `tools/render-stack.sh` checks that the diagrams render, and `tools/check-docs.py` that
 everything the build makes is named here.
 

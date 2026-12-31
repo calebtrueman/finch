@@ -71,7 +71,7 @@ Open: in Calculator's scientific mode Compute sometimes meets an existential who
 metadata. Finch's patch (`userland/SwiftUI/patches/Compute`) logs it once and compares such values as
 unequal; where the value comes from isn't known.
 
-**As of 2026-12-30:**
+**As of 2026-12-31:**
 
 19 of 65 apps have every import Finch's frameworks provide.
 

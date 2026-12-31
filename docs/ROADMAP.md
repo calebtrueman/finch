@@ -5,7 +5,7 @@ with nothing of Apple's closed in it. The way there is to have a whole system th
 from early on, and to replace its closed parts one at a time, using the originals to know
 what correct behaviour is.
 
-**As of 2026-12-30.** This page is the plan and the present state. It's updated with every
+**As of 2026-12-31.** This page is the plan and the present state. It's updated with every
 batch of work that lands, and `tools/check-docs.py` checks its figures. What was done when,
 with the test that showed it, up to October is in [ROADMAP-LOG.md](ROADMAP-LOG.md), and after that in the
 commits. [STACK.md](STACK.md) shows what the system is made of.
@@ -88,6 +88,7 @@ single apps.
         captured, the title bar's buttons, subtitle and accessories
   - [ ] Calls that are there and do nothing yet, by what a user notices: hiding and activating other
         apps, badges, spelling, focus rings
+  - [ ] Scrolling by the trackpad's phases; now a view settles while the fingers only rest
   - [ ] What controls tell accessibility; then accessibility between apps, for window managers and
         screen readers
 - **SwiftUI and data**
@@ -144,7 +145,8 @@ single apps.
 - [x] Every control, the Rail, the Instrument Bar, window zones
 - [x] First account, login, lock, log out, restart and shut down
 - [x] A file manager, Files
-- [x] In Files: tags, tabs, searching inside files, ejecting volumes
+- [x] In Files: tags, tabs, searching inside files, ejecting volumes,
+      also ones another program mounted
 - [x] Settings: the look, the keyboard, sound, default apps, the network, accounts
 - [ ] Settings for displays, Wi-Fi and proxies; removing accounts
 - [ ] Workbenches that are named and kept, in text files
