@@ -79,6 +79,8 @@ OVERRIDES = {
     'fsevents-test': ('expected', '--whole', 'userland/tests/fsevents-test.expected'),
     'fseventsd-test': ('expected', '/usr/libexec/finch-fseventsd', 'userland/tests/fseventsd-test.expected'),
     'pam-test': ('exit', 'login', None),
+    # (as root; with --password it runs in test-login.sh)
+    'settings-system-test': ('expected', '', 'userland/tests/settings-system-test.expected'),
     # (the client: finch-init starts the job, org.finch.test.socket, on demand)
     'socket-test': ('exit', 'connect /var/run/org.finch.test.socket', None),
     # (they draw into PNGs: a file, or a folder of them)
