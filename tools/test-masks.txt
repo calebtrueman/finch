@@ -48,3 +48,7 @@ foundation-private-test s#file:///[^ ]*/FILE#file:///TMP/FILE#
 foundation-private-test s#^(wrapper .* scope 1) [01] #\1 X #
 # this Mac's region
 coreservices-locales-test s#^locale-region-only _[A-Z]+#locale-region-only _REGION#
+# the VM has no network
+wkwebview-pages-test s#^navigatorSays: (true|false) #navigatorSays: X #
+# half way between two numbers of five digits: the last bit of a sum goes by the processor
+scenekit-nodes-test s#-0\.10129 0\.3885[0]* #-0.10129 0.38849 #

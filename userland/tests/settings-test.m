@@ -429,7 +429,8 @@ main(int argc, char **argv)
         });
         LSSetDefaultHandlerForURLScheme(CFSTR("x-apple.systempreferences"), CFSTR("org.finch.Settings"));
         NSURL *link = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.Sound-Settings.extension"];
-        BOOL own = [[NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:link].path containsString:home.lastPathComponent];
+        /* (macOS's is System Settings.app; in the VM it's Finch's installed one) */
+        BOOL own = [[NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:link].lastPathComponent isEqualToString:@"Settings.app"];
         settings = 0;
         if (own) /* (never the computer's own) */
             [NSWorkspace.sharedWorkspace openURL:link];

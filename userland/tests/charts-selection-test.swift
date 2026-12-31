@@ -110,7 +110,9 @@ MainActor.assumeIsolated {
      wheel(0, 4)
    }
    for _ in 0..<30 { settle(window) }
-   let last = ((place.log.last ?? start) * 10).rounded() / 10
+   var last: Double { ((place.log.last ?? start) * 10).rounded() / 10 }
+   // (a slow machine gets there later)
+   for _ in 0..<300 where target != nil && last != rest { settle(window) }
    if target == nil { print("scroll \(name): \(r(last))") } else if last != rest { print("scroll \(name): \(r(last)), not \(r(rest))") }
    window.orderOut(nil)
  }

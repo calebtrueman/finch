@@ -9,3 +9,4 @@ sysconfig-test: the console runs as root, which may lock and write system prefer
 network-c-test: the VM has no network, so the path monitor finds no satisfied path, interface or DNS; this Mac's run does
 foundation-data-errors-test: the console runs as root, whom no permission stops, and tmpfs says a name that's too long doesn't exist; this Mac's run is a person's
 settings-system-test: the VM has no network interface, so there is no service to change (test-login.sh has its passwords and accounts)
+metal-time-test: the VM's one processor also draws, so what is timed is several times slower than the limits it asks about, and nothing goes on beside it

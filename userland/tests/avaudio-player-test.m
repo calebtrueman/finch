@@ -51,6 +51,15 @@ describe(const char *label, AVAudioPlayer *p)
     printf("\n");
 }
 
+/* Until it has played to its end, and a little longer: a slow machine takes its time. */
+static void
+ends(AVAudioPlayer *p)
+{
+    for (int i = 0; i < 300 && p.playing; i++)
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, false);
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1, false);
+}
+
 int
 main(void)
 {
@@ -88,13 +97,13 @@ main(void)
         [p pause];
         printf("paused: playing %d\n", p.playing);
         printf("play again %d\n", [p play]);
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 3, false);
+        ends(p);
         printf("after: playing %d time %g\n", p.playing, p.currentTime);
         p.numberOfLoops = 1;
         [p play];
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.3, false);
         printf("looping: playing %d\n", p.playing);
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 3, false);
+        ends(p);
         [p stop];
         printf("stopped: playing %d\n", p.playing);
 

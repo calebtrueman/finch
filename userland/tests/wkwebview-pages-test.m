@@ -449,22 +449,23 @@ main(int argc, char **argv)
             NSRegularExpression *r = [NSRegularExpression regularExpressionWithPattern:@"^    async (\\w+)\\(\\)" options:NSRegularExpressionAnchorsMatchLines error:NULL];
             for (NSTextCheckingResult *m in [r matchesInString:checks options:0 range:NSMakeRange(0, checks.length)])
                 [names addObject:[checks substringWithRange:[m rangeAtIndex:1]]];
-            BOOL plays = !access("/System/Library/Finch/LaunchDaemons/com.apple.audio.coreaudiod.plist", F_OK);
-            for (NSString *list in plays ? @[ @"const missing = [" ] : @[ @"const missing = [", @"const sounding = [" ]) {
+            /* (those that sound are run by name: macOS's would be heard) */
+            for (NSString *list in @[ @"const missing = [", @"const sounding = [" ]) {
                 NSUInteger from = NSMaxRange([checks rangeOfString:list]);
                 NSUInteger to = [checks rangeOfString:@"];" options:0 range:NSMakeRange(from, checks.length - from)].location;
                 for (NSString *name in [[checks substringWithRange:NSMakeRange(from, to - from)] componentsSeparatedByString:@", "])
                     [names removeObject:[name stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"'"]]];
             }
         }
+        double patience = getenv("FINCH_TEST_TICK") ? 40 : 5; /* (the VM is slow) */
         for (NSString *name in names) {
             __block NSString *said = nil;
-            [v callAsyncJavaScript:@"try { return String(await Promise.race([checks[name](), new Promise((y, n) => setTimeout(() => n(new Error('no answer in 5 s')), 5000))])); } catch (e) { return 'threw ' + e; }"
-                         arguments:@{ @"name" : name } inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id value, NSError *error) {
+            [v callAsyncJavaScript:@"try { return String(await Promise.race([checks[name](), new Promise((y, n) => setTimeout(() => n(new Error('no answer')), patience * 1000))])); } catch (e) { return 'threw ' + e; }"
+                         arguments:@{ @"name" : name, @"patience" : @(patience) } inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id value, NSError *error) {
                 said = value ? [value description] : [NSString stringWithFormat:@"error %ld %@", (long)error.code, error.userInfo[@"WKJavaScriptExceptionMessage"] ?: @""];
             }];
-            spin(20, ^{ return (BOOL)(said || watcher.ended); });
-            printf("%s: %s\n", name.UTF8String, watcher.ended ? "the web process ended" : (said ?: @"nothing in 20 s").UTF8String);
+            spin(patience + 15, ^{ return (BOOL)(said || watcher.ended); });
+            printf("%s: %s\n", name.UTF8String, watcher.ended ? "the web process ended" : (said ?: @"nothing").UTF8String);
             /* a page that ended, hangs or went somewhere is opened again */
             if ((watcher.ended || !said || ![v.URL.path isEqualToString:@"/"]) && !open()) {
                 printf("the page didn't load again\n");

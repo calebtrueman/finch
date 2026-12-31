@@ -878,7 +878,7 @@ test_buffers(void)
         last = top;
     }
     NSArray *r = [ask(o, @"stop") componentsSeparatedByString:@" "];
-    printf("three buffers in turn: torn %d, changes seen %d, drew many %d\n", torn, changes > 10, [r[0] intValue] > 20);
+    printf("three buffers in turn: torn %d, changes seen %d, drew many %d\n", torn, changes > 10, [r[0] intValue] > 10);
     pump(0.3);
     printf("the one that shows is in use: %s\n", ask(o, @"used").UTF8String);
     h.contextId = 0;

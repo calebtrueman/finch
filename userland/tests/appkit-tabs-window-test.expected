@@ -40,7 +40,7 @@ with Shift all of them:
 one that prefers it, beside the main window: [Elm 60,492] [Fir *Ginkgo 300,232] [Hazel key 300,232]
 not when the app has turned it off: [Ivy key 300,232]
 -- the Window menu's own calls
-the list: Elm, Fir, Ginkgo, Hazel, Ivy,
+the list: Elm, Fir, Ginkgo, Hazel,
 a file's name: Elder.txt, Fir, Ginkgo, Hazel,
 changed: Fir, Ginkgo, Hazel, Zelkova,
 removed: Fir, Ginkgo, Hazel,

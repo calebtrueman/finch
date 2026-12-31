@@ -93,7 +93,8 @@ struct Way { var hue: Hue; var box: ((Double) -> CGRect)?; var strength: (Double
     for way in ways {
         let whole = max(before[way.hue]?.strength ?? 0, after[way.hue]?.strength ?? 0)
         var wrong: [String] = []
-        for (p, seen) in shots {
+        // (a slow machine may take a picture only when the animation has ended, and what isn't animated has changed)
+        for (p, seen) in shots where p < 0.99 {
             let strength = way.strength(p)
             // too faint to be told from white
             guard strength > 0.08 else { continue }

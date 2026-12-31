@@ -301,7 +301,7 @@ main(int argc, char **argv)
         printf("-- asked for as Finder\n");
         NSURL *finder = [ws URLForApplicationWithBundleIdentifier:@"com.apple.finder"];
         printf("its identifier: %s, its name: %s\n", finder.lastPathComponent.UTF8String, [ws fullPathForApplication:@"Finder"].lastPathComponent.UTF8String);
-        if (![finder.path containsString:home.lastPathComponent]) /* (never the Mac's own) */
+        if (![finder.lastPathComponent isEqualToString:@"Files.app"]) /* (never the Mac's own; in the VM it's Finch's installed one) */
             return 1;
         printf("it is running: %lu\n", (unsigned long)[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.finder"].count);
         printf("reveal: %d", tell_finder(kAEMiscStandards, kAEMakeObjectsVisible, @[ at(@"Letters/first.txt") ]));
