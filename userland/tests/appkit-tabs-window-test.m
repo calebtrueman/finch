@@ -332,6 +332,7 @@ main(int argc, char **argv)
             NSWindow.allowsAutomaticWindowTabbing = NO;
             NSWindow *i = another(@"Ivy", NSWindowTabbingModePreferred);
             show("not when the app has turned it off", @[ i ]);
+            [i close];
         });
         run_steps();
 

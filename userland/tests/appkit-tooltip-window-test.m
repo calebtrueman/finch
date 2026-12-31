@@ -68,7 +68,9 @@ int
 main(int argc, char **argv)
 {
     @autoreleasepool {
-        [NSUserDefaults.standardUserDefaults setVolatileDomain:@{@"NSInitialToolTipDelay" : @250} forName:NSArgumentDomain];
+        /* (longer than two steps, however long those are) */
+        double tick = getenv("FINCH_TEST_TICK") ? atof(getenv("FINCH_TEST_TICK")) : 0;
+        [NSUserDefaults.standardUserDefaults setVolatileDomain:@{@"NSInitialToolTipDelay" : @(MAX(250, tick * 2500))} forName:NSArgumentDomain];
         if (!start_window_server(argc, argv))
             return 1;
         NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 600, 400)

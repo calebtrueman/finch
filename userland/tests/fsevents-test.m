@@ -3,7 +3,7 @@
  * finch-fsevents-test: FSEvents (CoreServices) over a temporary folder: what a stream tells of folders and of files,
  * its flags, history, the root, exclusions, one's own changes, and what a private folder keeps to itself. Compare
  * Apple's output with Finch's. What is told is joined by path, as it may come in one part or several.
- *   finch-fsevents-test --whole          in the VM: against what macOS's gave (fsevents-test.expected)
+ *   finch-fsevents-test --whole          in the VM: against fsevents-test.tmpfs.expected (macOS's, without what tmpfs lacks)
  *   finch-fsevents-test DAEMON FEED      on macOS: Finch's has a daemon of the test's own (fsevents-host.h)
  */
 #import <CoreServices/CoreServices.h>
@@ -11,10 +11,12 @@
 #include "fsevents-host.h"
 #include <dlfcn.h>
 #include <sys/clonefile.h>
+#include <sys/mount.h>
 #include <sys/time.h>
 #include <sys/xattr.h>
 
 static NSString *base; /* the folder, by its real name */
+static NSString *relative; /* and as seen from its volume */
 
 @interface Heard : NSObject {
 @public
@@ -109,8 +111,8 @@ words(unsigned f)
 static NSString *
 shorter(NSString *p)
 {
-    if ([p hasPrefix:[base substringFromIndex:1]])
-        return [@"." stringByAppendingString:[p substringFromIndex:base.length - 1]];
+    if ([p hasPrefix:relative])
+        return [@"." stringByAppendingString:[p substringFromIndex:relative.length]];
     return [p hasPrefix:base] ? [@"." stringByAppendingString:[p substringFromIndex:base.length]] : p;
 }
 
@@ -205,6 +207,10 @@ main(int argc, char **argv)
         mkdir(made.fileSystemRepresentation, 0755);
         realpath(made.fileSystemRepresentation, real);
         base = @(real);
+        /* (/private/tmp may be a volume of its own; macOS's, on the data volume, has its place in / by a firmlink) */
+        struct statfs volume;
+        size_t mount = statfs(real, &volume) == 0 ? strlen(volume.f_mntonname) : 0;
+        relative = [base substringFromIndex:mount > 1 && !strncmp(real, volume.f_mntonname, mount) && real[mount] == '/' ? mount + 1 : 1];
         Dl_info ours;
         dladdr((void *)FSEventStreamStart, &ours);
         fprintf(stderr, "FSEvents from %s\n", ours.dli_fname);
@@ -412,10 +418,9 @@ main(int argc, char **argv)
         printf("-- the volume\n");
         CFUUIDRef u = FSEventsCopyUUIDForDevice(st.st_dev), v = FSEventsCopyUUIDForDevice(st.st_dev);
         printf("its number: %d, the same: %d; of no volume: %d\n", u != NULL, u && v && CFEqual(u, v), FSEventsCopyUUIDForDevice(0x7fffffff) != NULL);
-        NSString *relative = base;
         h = [Heard new];
         FSEventStreamContext c = {0, (__bridge void *)h, NULL, NULL, NULL};
-        s = FSEventStreamCreateRelativeToDevice(NULL, called, &c, st.st_dev, (__bridge CFArrayRef) @[ [relative substringFromIndex:1] ], kFSEventStreamEventIdSinceNow, 0.1, FILES);
+        s = FSEventStreamCreateRelativeToDevice(NULL, called, &c, st.st_dev, (__bridge CFArrayRef) @[ relative ], kFSEventStreamEventIdSinceNow, 0.1, FILES);
         printf("of the device %d", s && FSEventStreamGetDeviceBeingWatched(s) == st.st_dev);
         printf(", starts %d\n", begin(s));
         put(@"left", "dev");

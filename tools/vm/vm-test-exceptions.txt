@@ -7,3 +7,5 @@ urlsession-trust-test: its server is macOS's /usr/bin/openssl, which the image h
 coreservices-identity-test: the console runs as root, a hidden system account, which has no current identity; this Mac's run has a person's
 sysconfig-test: the console runs as root, which may lock and write system preferences, and the VM has no network interface with an MTU; this Mac's run is a user's, with one
 network-c-test: the VM has no network, so the path monitor finds no satisfied path, interface or DNS; this Mac's run does
+foundation-data-errors-test: the console runs as root, whom no permission stops, and tmpfs says a name that's too long doesn't exist; this Mac's run is a person's
+settings-system-test: the VM has no network interface, so there is no service to change (test-login.sh has its passwords and accounts)

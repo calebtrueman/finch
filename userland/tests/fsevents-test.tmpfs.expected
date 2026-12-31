@@ -1,0 +1,139 @@
+-- folders
+files in three folders:
+    ./  none
+    ./sub/  none
+    ./sub/deep/  none
+a change, and one deleted:
+    ./sub/  none
+    ./sub/deep/  none
+a new folder:
+    ./  none
+a folder renamed:
+    ./  none
+    ./sub/  none
+a folder deleted:
+    ./sub/  none
+only its own folder:
+    ./sub/deep/  none
+two that overlap:
+    ./sub/  none
+-- files
+created:
+    ./one  Created Modified File
+written:
+    ./one  Modified File
+mode:
+    ./one  Owner File
+times:
+    ./one  InodeMeta File
+group:
+    ./one  Owner File
+an attribute:
+    ./one  Xattr File
+it's removed:
+    ./one  Xattr File
+Finder information:
+    ./one  Xattr File
+flags:
+    ./one  InodeMeta File
+renamed:
+    ./one  Renamed File
+    ./sub/two  Renamed File
+moved away:
+    ./sub/two  Renamed File
+moved in:
+    ./sub/two  Renamed File
+over another:
+    ./a  Renamed File
+    ./sub/two  Renamed File
+exchanged: nothing
+cloned: nothing
+linked:
+    .  InodeMeta Dir
+    ./link  Created File Hardlink
+one link gone:
+    ./link  Removed File Hardlink
+a symbolic link:
+    ./symbolic  Created Symlink
+deleted:
+    ./right  Removed File
+    ./symbolic  Removed Symlink
+a folder made, renamed and deleted:
+    ./box  Created Renamed Dir
+    ./crate  Removed Renamed Dir
+a file made and deleted:
+    ./brief  Created Removed File
+-- as CF objects
+paths:
+    ./left  Modified File
+with more:
+    ./left  Modified File
+its keys: fileID path; the file's number: 1
+more without CF types: none
+-- the root
+renamed:
+    ./root  RootChanged
+comes:
+    ./root  RootChanged
+without asking: nothing
+deleted:
+    ./root  RootChanged Dir
+made, and used:
+    ./root  RootChanged Created Dir
+    ./root/x  Created File
+its folder renamed:
+    ./root/in  RootChanged
+-- by other names
+through a link:
+    ./sub/by-link  Created Modified File
+with a slash:
+    ./sub/by-link  Modified File
+in capitals:
+    ./sub/by-link  Modified File
+one file:
+    ./left  Modified File
+one file, without files: nothing
+-- history
+the number rises: 1
+files since then:
+    .  HistoryDone
+    ./clone  Created Removed File
+    ./past  Created File
+    ./present  Created File
+    ./sub/past  Created File
+the latest is the stream's 1
+folders since then:
+    .  HistoryDone
+    ./  none
+    ./sub/  none
+since the second number:
+    .  HistoryDone
+    ./present  Created File
+-- one's own
+not told:
+    ./theirs  Created Modified File
+marked:
+    ./mine  Modified File Own
+    ./theirs  Modified File
+-- left out
+said 1, nine 0
+but the rest:
+    ./quieter  Created File
+-- private
+while it's open:
+    ./private/seen  Modified File
+while it's shut: nothing
+the folder itself:
+    ./private  Owner Dir
+-- when
+after two seconds: 1, then 1
+at once: 1, the next one waits: 1, and comes: 1
+-- the stream
+paths the same, device 0, says its paths 1
+on a run loop: starts 1, hears 1
+stopped: 0, starts again 1, and hears what was missed 1
+-- the volume
+its number: 1, the same: 1; of no volume: 0
+of the device 1, starts 1
+by the volume's paths:
+    ./left  Modified File

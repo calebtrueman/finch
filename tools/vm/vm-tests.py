@@ -53,7 +53,10 @@ BOOT_FAILED = '### VM exited before the shell started'
 # killed (exit 137) and the rest still run.
 LIMIT = 240
 # (the desktop's waits for each state, on a busy host; movies encoded as they're recorded; shaders compiled from source)
-LIMITS = {'instrumentbar-test': 600, 'metal-common-test': 900, 'appkit-screenrecord-test': 900, 'metal-source-test': 1200}
+# (and tests that start several programs one after another, or go through thousands of rounds)
+LIMITS = {'instrumentbar-test': 600, 'metal-common-test': 900, 'appkit-screenrecord-test': 900, 'metal-source-test': 1200,
+          'metal-conversions-test': 2400, 'settings-test': 900, 'filemanager-test': 1200, 'files-desktop-test': 1200,
+          'shared-objects-test': 900, 'urlcache-files-test': 900}
 
 
 def limit(name):
@@ -75,8 +78,8 @@ OVERRIDES = {
     'ws-test': ('expected', SERVER, 'userland/tests/ws-test.expected'),
     'cg-draw-test': ('exit', 'userland/tests/cg-draw-reference.bin', None),
     'ctfonts-test': ('expected', '', 'userland/tests/ctfonts-expected.txt'),
-    # (the image's service, and the kernel; Apple's output is from macOS. And one of the test's own.)
-    'fsevents-test': ('expected', '--whole', 'userland/tests/fsevents-test.expected'),
+    # (the image's service, and the kernel, whose tmpfs can't exchange or clone files. And a service of the test's own.)
+    'fsevents-test': ('expected', '--whole', 'userland/tests/fsevents-test.tmpfs.expected'),
     'fseventsd-test': ('expected', '/usr/libexec/finch-fseventsd', 'userland/tests/fseventsd-test.expected'),
     'pam-test': ('exit', 'login', None),
     # (as root; with --password it runs in test-login.sh)
@@ -123,6 +126,11 @@ GUEST_ENV = 'export FINCH_THEME=Classic FINCH_TEST_TICK=1'  # (window tests' ste
 _ZONE = re.search(r'zoneinfo/(.+)', os.path.realpath('/etc/localtime'))
 if _ZONE:
     GUEST_ENV += ' TZ=' + shlex.quote(_ZONE.group(1))
+# (and its locale, which says when a week starts and how dates are written: the guest's root has none)
+_LOCALE = subprocess.run(['/usr/bin/defaults', 'read', '-g', 'AppleLocale'], capture_output=True, text=True).stdout.strip()
+if re.fullmatch(r'[A-Za-z0-9_@=;-]+', _LOCALE):
+    GUEST_ENV += ('; mkdir -p ~/Library/Preferences; echo \'<plist version="1.0"><dict><key>AppleLocale</key><string>%s</string>'
+                  '</dict></plist>\' > ~/Library/Preferences/.GlobalPreferences.plist' % _LOCALE)
 # Host paths in arguments that the image doesn't hold, and where the guest uses instead
 # (made before the test runs)
 VM_DIRS = {
@@ -137,7 +145,8 @@ SETUP = {
 # Tests that write a store and then read it back: as in the host suite, what the guest reads of
 # its own store is compared with what Apple's says it wrote (the second argument is the model).
 WRITE_AND_READ = {name: B + '/CoreDataTest.momd'
-                  for name in ('coredata-xml-test', 'coredata-binary-test', 'filewrapper-rtfd-test')}
+                  for name in ('coredata-xml-test', 'coredata-binary-test', 'coredata-sqlite-test',
+                               'swiftdata-migration-test', 'filewrapper-rtfd-test')}
 # Tests that need a guest set up first: their own scripts run them (with --scripts).
 SCRIPTS = {
     'tools/vm/test-bootstrap-startup-failure.sh': [],
@@ -201,7 +210,7 @@ def host_suite():
         out = {}
         for entry in array(name):
             test, _, args = entry.partition('|')
-            out[test] = args.replace('${B}', B).replace('${SERVER}', 'build/root/usr/libexec/finch-windowserver')
+            out[test] = args.replace('${B}', B).replace('${R}', 'build/root/System/Library').replace('${SERVER}', 'build/root/usr/libexec/finch-windowserver')
         return out
 
     expect = {}
@@ -219,6 +228,9 @@ def vm_args(args, paths):
             out.append(VM_DIRS[arg])
         elif arg in paths:
             out.append(paths[arg])
+        elif any(p.startswith(arg + '/') for p in paths):  # (a folder whose files are installed)
+            src = next(p for p in paths if p.startswith(arg + '/'))
+            out.append(paths[src][:-len(src[len(arg):])])
         elif arg == B:
             out.append('/usr/local/share/finch')
         elif arg.startswith(B + '/'):
@@ -302,7 +314,7 @@ def plan(selected):
             tests.append((name, check, args, expected))
         elif name in finch_only:
             # (paths in the build's root are the guest's own)
-            args = finch_only[name].replace('${R}', '/System/Library').replace('build/root/', '/')
+            args = finch_only[name].replace('build/root/', '/')
             tests.append((name, 'expected', args, 'userland/tests/%s.expected' % name))
         elif name in EXIT_CHECKS:
             tests.append((name, 'exit', '', None))
