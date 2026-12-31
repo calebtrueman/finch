@@ -85,6 +85,7 @@ other.finchnote in Writer.app
 -- a copy cut short with the app
 then: Files is active
 a copy grows: 1, and is still there when Files is killed: 1
+what is locked stays: 1 1
 the next Files clears it away: 1, and leaves the original: 1
 -- icons
 the arrow keys choose, and Command-Down opens: 1

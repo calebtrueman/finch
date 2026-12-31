@@ -188,15 +188,19 @@ note_over(int fd, NSURL *growing)
     close(fd);
 }
 
-void
-clear_unfinished(void)
+/* An app that was just killed has its locks a little longer than its windows, so what is locked is looked at again. */
+static void
+clear_unfinished_after(int seconds)
 {
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        BOOL locked = NO;
         for (NSURL *n in [NSFileManager.defaultManager contentsOfDirectoryAtURL:notes() includingPropertiesForKeys:nil options:0 error:NULL]) {
             NSString *name = n.lastPathComponent;
             int fd = [name hasPrefix:GROWING] ? open(n.fileSystemRepresentation, O_RDONLY | O_EXLOCK | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC) : -1;
-            if (fd < 0)
+            if (fd < 0) {
+                locked |= errno == EWOULDBLOCK && [name hasPrefix:GROWING];
                 continue; /* it is being worked on */
+            }
             char path[PATH_MAX];
             ssize_t length = read(fd, path, sizeof path - 1);
             path[MAX(length, 0)] = 0;
@@ -209,7 +213,15 @@ clear_unfinished(void)
                 unlink(n.fileSystemRepresentation);
             close(fd);
         }
+        if (locked && seconds < 32)
+            clear_unfinished_after(seconds ? seconds * 2 : 1);
     });
+}
+
+void
+clear_unfinished(void)
+{
+    clear_unfinished_after(0);
 }
 
 #pragma mark - Work

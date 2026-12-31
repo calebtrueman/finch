@@ -479,8 +479,20 @@ main(int argc, char **argv)
         closed(@"Documents");
         printf(", and is still there when Files is killed: %d\n", half());
         hold(NO);
+        /* a killed app may have its locks for a while yet */
+        NSURL *notes = [[fm URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject URLByAppendingPathComponent:@"org.finch.Files/Unfinished"];
+        NSMutableArray<NSNumber *> *locks = [NSMutableArray array];
+        for (NSURL *n in [fm contentsOfDirectoryAtURL:notes includingPropertiesForKeys:nil options:0 error:NULL]) {
+            int fd = open(n.fileSystemRepresentation, O_RDONLY | O_EXLOCK | O_CLOEXEC);
+            if (fd >= 0)
+                [locks addObject:@(fd)];
+        }
         [ws openURL:[NSURL fileURLWithPath:docs isDirectory:YES]];
         shown(@"Documents");
+        settle();
+        printf("what is locked stays: %d %d\n", locks.count > 0, half());
+        for (NSNumber *fd in locks)
+            close(fd.intValue);
         printf("the next Files clears it away: %d, and leaves the original: %d\n", until(^BOOL { return !half(); }), there(@"film.data"));
         settle();
 
