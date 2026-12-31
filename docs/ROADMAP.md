@@ -5,7 +5,7 @@ with nothing of Apple's closed in it. The way there is to have a whole system th
 from early on, and to replace its closed parts one at a time, using the originals to know
 what correct behaviour is.
 
-**As of 2026-12-28.** This page is the plan and the present state. It's updated with every
+**As of 2026-12-30.** This page is the plan and the present state. It's updated with every
 batch of work that lands, and `tools/check-docs.py` checks its figures. What was done when,
 with the test that showed it, up to October is in [ROADMAP-LOG.md](ROADMAP-LOG.md), and after that in the
 commits. [STACK.md](STACK.md) shows what the system is made of.
@@ -61,7 +61,7 @@ fills in.
 |---|---|---|
 | **Kernel** | XNU built from source boots Finch on an emulated M4, with Finch's own sandbox. | Apple's platform drivers are still borrowed from macOS. |
 | **System** | Services, users, login by text or window, locking, keychains, privileges, networking, logs, cron. Tested through restarts on a data disk. | Printing to printers. The system itself is loaded into memory at each boot. |
-| **Frameworks** | 72.1% of the 566,762 public API items in the macOS 26.4 SDK are there ([by framework](COMPATIBILITY.md)). Tests compare behaviour with Apple's. | Whole frameworks, listed below. |
+| **Frameworks** | 73.7% of the 569,714 public API items in the macOS 26.4 SDK are there ([by framework](COMPATIBILITY.md)). Tests compare behaviour with Apple's. | Whole frameworks, listed below. |
 | **Apps** | 19 of Apple's 65 apps have all they import, and start. 10 of them pass scripted tasks ([which](APPS.md)). | The rest of Apple's apps; most third-party apps. |
 | **Web** | Finch's build of WebKit shows pages of local servers in a window, with downloads, printing and media, for every user. With the same build, Wikipedia works on the Mac. | Ordinary sites on Finch itself, not tried yet; WebGL, WebRTC. |
 | **Desktop** | Login window, launcher, menus, the Rail, a file manager, Settings, window placement and resizing, Day and Night. | Displays and Wi-Fi in Settings, saved workbenches, icons. |
