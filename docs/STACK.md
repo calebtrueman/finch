@@ -372,7 +372,7 @@ How much of each framework's public API is there is in [COMPATIBILITY.md](COMPAT
 | pboard, pbcopy, distnoted, appleeventsd, openandsavepanel, usernotificationcenter | Finch | Pasteboard, notifications, Apple events, file panels, alerts |
 | update, finch-setup, data-volume, provenance | Finch | Signed updates, the first user, the data disk, the record of sources ([design](design/RELEASE.md)) |
 | scutil, networksetup, kextload, account-tools | Finch | |
-| configd, dnssd (mDNSResponder), diskarbitrationd, cron, trace | Apple's source; Finch for trace | |
+| configd, dnssd (mDNSResponder), diskarbitrationd, cron, trace | Apple's source; Finch for trace | diskarbitrationd also tells programs of mounts, as macOS's KernelEventAgent does |
 | pam, pam_modules, pam-keychain, pam-policy | Apple's source, Finch | Passwords, the console user, unlocking the keychain |
 | bash, zsh, sh, bc, shell_cmds, file_cmds, text_cmds, adv_cmds, system_cmds, remote_cmds, diskdev_cmds, msdosfs, mount_tmpfs | Apple's source | About 230 commands |
 

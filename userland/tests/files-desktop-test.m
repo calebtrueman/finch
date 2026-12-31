@@ -241,7 +241,6 @@ main(int argc, char **argv)
         picture(@"2026-12-28-fieldwork-volume-busy.png");
         RETURN;
         settle();
-        picture(@"2026-12-31-volume-answered.png");
         printf(" %d\n", mounted());
         holders("before it is closed");
         close(busy);

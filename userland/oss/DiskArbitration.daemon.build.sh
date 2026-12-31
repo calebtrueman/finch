@@ -97,7 +97,7 @@ FRAMEWORK_SEARCH_PATHS = ${PUBLIC_OVERLAY} ${SDKROOT}/System/Library/Frameworks
 SYSTEM_FRAMEWORK_SEARCH_PATHS = ${PRIVATE_OVERLAY} ${SDKROOT}/System/Library/PrivateFrameworks
 HEADER_SEARCH_PATHS = \$(inherited) ${FINCH_ROOT}/build/obj/IOKit/hdr ${FINCH_ROOT}/build/src/configd/SystemConfiguration.fproj ${DAEMON_OBJ}/include
 LIBRARY_SEARCH_PATHS = \$(inherited) ${FINCH_ROOT}/build/userland/lib
-GCC_PREPROCESSOR_DEFINITIONS = \$(inherited) FINCH_NO_FSKIT SANDBOX_CHECK_ALLOW_APPROVAL=0x08000000
+GCC_PREPROCESSOR_DEFINITIONS = \$(inherited) FINCH_NO_FSKIT FINCH_NO_KERNEL_EVENT_AGENT SANDBOX_CHECK_ALLOW_APPROVAL=0x08000000
 OTHER_CFLAGS = \$(inherited) -Wno-error -idirafter ${SDK}/include -idirafter ${SDK}/override -idirafter ${SDK}/availability -I${FINCH_ROOT}/build/obj/IOKit/hdr -I${FINCH_ROOT}/build/src/configd/SystemConfiguration.fproj -I${FINCH_ROOT}/userland/corecrypto/compat -I${DAEMON_OBJ}/include -F${SDK}/Frameworks
 OTHER_MIGFLAGS = \$(inherited) -I${SDK}/override -I${SDK}/include
 OTHER_LDFLAGS = -Wl,-dead_strip_dylibs -lutil

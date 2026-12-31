@@ -127,6 +127,8 @@ _FinchVolumeSays(NSString *mount, NSString *key)
     Disk _volume, _whole;
     BOOL _ejects;
     NSString *_step;
+    char _path[MAXPATHLEN];
+    int _code; /* (why there is no path) */
     dispatch_queue_t _queue;
 }
 @end
@@ -157,13 +159,29 @@ _FinchVolumeSays(NSString *mount, NSString *key)
         info[NSDebugDescriptionErrorKey] = [NSString stringWithFormat:@"%@(%s) had dissenter", _step, da.name(_volume) ?: "?"];
         info[NSUnderlyingErrorKey] = [NSError errorWithDomain:NSMachErrorDomain code:status userInfo:text ? @{NSDebugDescriptionErrorKey : text} : nil];
         pid_t pid = da.dissenter ? da.dissenter(no) : 0;
-        if (pid > 0)
+        /* (a request that is refused before anyone is asked has this program's own number) */
+        if (pid > 0 && (pid != getpid() || busy || (uint32_t)status == 0xf8da0008 /* kDAReturnNotPermitted */))
             info[NSFileManagerUnmountDissentingProcessIdentifierErrorKey] = @(pid);
         e = [NSError errorWithDomain:NSCocoaErrorDomain code:busy ? NSFileManagerUnmountBusyError : NSFileManagerUnmountUnknownError userInfo:info];
     }
     da.queue(_session, NULL);
     if (_done)
         _done(e);
+}
+
+/* What is on no disk: a server's, or one in memory. */
+- (void)unmountPlainly
+{
+    int e = _code ?: unmount(_path, 0) != 0 ? errno : 0;
+    NSError *error = nil;
+    if (e)
+        error = [NSError errorWithDomain:NSCocoaErrorDomain code:e == EBUSY ? NSFileManagerUnmountBusyError : NSFileManagerUnmountUnknownError
+                                userInfo:@{NSURLErrorKey : _url ?: [NSURL fileURLWithPath:@"/"],
+                                           NSUnderlyingErrorKey : [NSError errorWithDomain:NSPOSIXErrorDomain code:e userInfo:nil]}];
+    if (_session)
+        da.queue(_session, NULL);
+    if (_done)
+        _done(error);
 }
 
 static void
@@ -178,6 +196,12 @@ static void
 unmounted(Disk d, Dissenter no, void *context)
 {
     FinchUnmount *u = context;
+    uint32_t status = no ? (uint32_t)da.status(no) : 0;
+    if (status == 0xf8da0003 || status == 0xf8da0006) { /* kDAReturnBadArgument, NotFound: the disk service doesn't know it */
+        [u unmountPlainly];
+        [u release];
+        return;
+    }
     if (no || !u->_ejects) {
         [u finish:no];
         [u release];
@@ -199,6 +223,9 @@ _FinchUnmountVolume(NSURL *url, BOOL eject, void (^done)(NSError *))
     u->_url = [url copy];
     u->_done = [done copy];
     u->_step = @"DADiskUnmount";
+    u->_code = code;
+    if (!code)
+        strlcpy(u->_path, fs.f_mntonname, sizeof u->_path);
     if (!code && disks()) {
         u->_session = da.session(NULL);
         u->_volume = u->_session ? da.volume(NULL, u->_session, (CFURLRef)[NSURL fileURLWithPath:@(fs.f_mntonname) isDirectory:YES]) : NULL;
@@ -211,16 +238,8 @@ _FinchUnmountVolume(NSURL *url, BOOL eject, void (^done)(NSError *))
         da.unmount(u->_ejects ? u->_whole : u->_volume, u->_ejects ? 1 /* kDADiskUnmountOptionWhole */ : 0, unmounted, u);
         return;
     }
-    /* what is on no disk: a server's, or one in memory */
     dispatch_async(q, ^{
-        int e = code ?: unmount(fs.f_mntonname, 0) != 0 ? errno : 0;
-        NSError *error = nil;
-        if (e)
-            error = [NSError errorWithDomain:NSCocoaErrorDomain code:e == EBUSY ? NSFileManagerUnmountBusyError : NSFileManagerUnmountUnknownError
-                                    userInfo:@{NSURLErrorKey : u->_url ?: [NSURL fileURLWithPath:@"/"],
-                                               NSUnderlyingErrorKey : [NSError errorWithDomain:NSPOSIXErrorDomain code:e userInfo:nil]}];
-        if (u->_done)
-            u->_done(error);
+        [u unmountPlainly];
         [u release];
     });
 }

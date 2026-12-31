@@ -1,0 +1,49 @@
+# Finch patch: hear of mounts from the kernel.
+# macOS's KernelEventAgent posts com.apple.system.kernel.mount and the like, which the daemon
+# waits for. Finch has no such agent, so the daemon listens itself, as on Apple's other systems,
+# and posts them. Without it a volume that something else mounted was unknown, and couldn't be ejected.
+
+diff --git a/diskarbitrationd/DAMain.c b/diskarbitrationd/DAMain.c
+--- a/diskarbitrationd/DAMain.c
++++ b/diskarbitrationd/DAMain.c
+@@ -611,7 +611,7 @@
+     }
+ #endif
+     
+-#if TARGET_OS_OSX
++#if TARGET_OS_OSX && !defined( FINCH_NO_KERNEL_EVENT_AGENT )
+     /*
+      * Create the "file system mounted" notification.
+      */
+@@ -655,6 +655,7 @@
+ #else
+     /*
+      * Use VFS notifications since KernelEventAgent does not exist in embedded platforms.
++     * (nor in Finch, where this daemon posts what the agent does, for whoever listens)
+      */
+     dispatch_source_t source = dispatch_source_create(DISPATCH_SOURCE_TYPE_VFS,
+                                                       0,
+@@ -665,14 +666,23 @@
+         if (event_flags & VQ_MOUNT)
+         {
+             _DAVolumeMountedCallback();
++#ifdef FINCH_NO_KERNEL_EVENT_AGENT
++            notify_post( kNotifyVFSMount );
++#endif
+         }
+         if (event_flags & VQ_UNMOUNT)
+         {
+             _DAVolumeUnmountedCallback();
++#ifdef FINCH_NO_KERNEL_EVENT_AGENT
++            notify_post( kNotifyVFSUnmount );
++#endif
+         }
+         if (event_flags & VQ_UPDATE)
+         {
+             _DAVolumeUpdatedCallback();
++#ifdef FINCH_NO_KERNEL_EVENT_AGENT
++            notify_post( kNotifyVFSUpdate );
++#endif
+         }
+     });
+     dispatch_resume( source );
