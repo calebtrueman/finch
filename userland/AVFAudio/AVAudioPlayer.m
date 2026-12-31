@@ -264,7 +264,8 @@ played_rate(FinchAudioPlayerState *s)
                 AudioQueueEnqueueBuffer(queue, b, 0, NULL);
             else {
                 s->ended = YES;
-                AudioQueueStop(queue, false);
+                if (!s->queuePaused) /* (one that doesn't run would drop what is left: see _runQueue) */
+                    AudioQueueStop(queue, false);
             }
         }))
         return NO;
@@ -285,6 +286,7 @@ played_rate(FinchAudioPlayerState *s)
     ExtAudioFileSetProperty(s->ext, kExtAudioFileProperty_ClientDataFormat, sizeof f, &f);
     ExtAudioFileSeek(s->ext, (SInt64)(s->position * s->rate));
     s->ended = NO;
+    s->queuePaused = YES;
     s->player = self;
     s->heardBefore = 0;
     int queued = 0;
@@ -301,6 +303,20 @@ played_rate(FinchAudioPlayerState *s)
         return NO;
     }
     s->queue = q;
+    return YES;
+}
+
+/* Starts the queue. If all of the sound was read before it ran, it is told only now to stop at the end. */
+- (BOOL)_runQueue:(const AudioTimeStamp *)start
+{
+    FinchAudioPlayerState *s = STATE;
+    if (AudioQueueStart(s->queue, start))
+        return NO;
+    dispatch_sync(s->feeding, ^{
+        s->queuePaused = NO;
+        if (s->ended)
+            AudioQueueStop(s->queue, false);
+    });
     return YES;
 }
 
@@ -399,7 +415,7 @@ queue_seconds(FinchAudioPlayerState *s)
     FinchAudioPlayerState *s = STATE;
     if (s->playing)
         return YES;
-    if ((s->queue || [self _openQueue]) && AudioQueueStart(s->queue, start))
+    if ((s->queue || [self _openQueue]) && ![self _runQueue:start])
         [self _closeQueue];
     s->playing = YES;
     s->startedHost = mach_absolute_time();
@@ -437,6 +453,7 @@ queue_seconds(FinchAudioPlayerState *s)
     if (!s->playing)
         return;
     if (s->queue) {
+        dispatch_sync(s->feeding, ^{ s->queuePaused = YES; });
         AudioQueuePause(s->queue);
         [self _mark];
     }

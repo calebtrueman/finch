@@ -106,6 +106,15 @@ main(void)
         ends(p);
         [p stop];
         printf("stopped: playing %d\n", p.playing);
+        /* paused as soon as it plays, for so long that all of it has been read when it goes on */
+        p.numberOfLoops = 0;
+        p.currentTime = 0;
+        [p play];
+        [p pause];
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.5, false);
+        [p play];
+        ends(p);
+        printf("after a pause: playing %d time %g\n", p.playing, p.currentTime);
 
         AVAudioPlayer *d = [[[AVAudioPlayer alloc] initWithData:[NSData dataWithContentsOfURL:u] error:&e] autorelease];
         describe("data", d);
