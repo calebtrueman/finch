@@ -12,6 +12,7 @@
 
 static pid_t server, events;
 static NSString *docs, *picture_of_drag;
+static NSSet<NSNumber *> *before; /* (the apps that ran before the test) */
 enum { HEADER = 28 };
 
 /* An app of the test's: writes what it's asked to open into a file beside its bundle. */
@@ -281,11 +282,20 @@ windows(void)
     return n;
 }
 
+/* An app the test has started: one of its home's, or the installed Files, which is found first where there is one. */
+static BOOL
+ours(NSRunningApplication *a)
+{
+    return [a.bundleURL.path containsString:home.lastPathComponent] ||
+           ([a.bundleIdentifier isEqualToString:@"org.finch.Files"] && ![before containsObject:@(a.processIdentifier)]);
+}
+
 /* SERVER FILES.APP APPLEEVENTSD: all of it started but Files, which starts when it's asked for something. */
 static void
 start_files(char **argv)
 {
     server = start_desktop(argv[1]);
+    before = [NSSet setWithArray:[NSWorkspace.sharedWorkspace.runningApplications valueForKey:@"processIdentifier"]];
     if (!fsevents_host_beside(home.fileSystemRepresentation)) {
         printf("no fseventsd\n");
         exit(1);
@@ -338,7 +348,7 @@ static void
 end_files(void)
 {
     for (NSRunningApplication *a in NSWorkspace.sharedWorkspace.runningApplications)
-        if ([a.bundleURL.path containsString:home.lastPathComponent])
+        if (ours(a))
             kill(a.processIdentifier, SIGTERM);
     kill(server, SIGTERM);
     kill(events, SIGTERM);

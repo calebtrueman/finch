@@ -10,3 +10,4 @@ network-c-test: the VM has no network, so the path monitor finds no satisfied pa
 foundation-data-errors-test: the console runs as root, whom no permission stops, and tmpfs says a name that's too long doesn't exist; this Mac's run is a person's
 settings-system-test: the VM has no network interface, so there is no service to change (test-login.sh has its passwords and accounts)
 metal-time-test: the VM's one processor also draws, so what is timed is several times slower than the limits it asks about, and nothing goes on beside it
+charts-selection-test: a scroll view settles when no wheel event comes for 0.12 s, even with the fingers still down, and the VM takes longer than that between two; it goes by the gesture's phases once AppKit sends them

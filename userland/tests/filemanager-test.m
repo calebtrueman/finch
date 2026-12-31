@@ -474,7 +474,7 @@ main(int argc, char **argv)
         press(2, 'd', CMD);
         printf("a copy grows: %d", until(half));
         for (NSRunningApplication *a in [NSRunningApplication runningApplicationsWithBundleIdentifier:@"org.finch.Files"])
-            if ([a.bundleURL.path containsString:home.lastPathComponent])
+            if (ours(a))
                 kill(a.processIdentifier, SIGKILL);
         closed(@"Documents");
         printf(", and is still there when Files is killed: %d\n", half());

@@ -750,6 +750,15 @@ main(int argc, char **argv)
         if (argc > 2 && !strcmp(argv[1], "play"))
             return play(argv[2]);
         program = argv[0];
+        /* (in a process of its own: late_capture stops it for a while, which a shell would take for its end) */
+        if (!getenv("FINCH_TEST_INNER")) {
+            setenv("FINCH_TEST_INNER", "1", 1);
+            pid_t inner = 0;
+            int status = 1;
+            if (posix_spawn(&inner, program, NULL, NULL, argv, environ) || waitpid(inner, &status, 0) != inner)
+                return 1;
+            return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+        }
         const char *only = argc > 1 ? argv[1] : "";
         audio_server_start();
         AudioObjectPropertyAddress a = {kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, 0};

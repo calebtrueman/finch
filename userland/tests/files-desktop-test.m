@@ -7,6 +7,7 @@
  *   finch-files-desktop-test SERVER FILES.APP APPLEEVENTSD [FOLDER-FOR-PICTURES]
  */
 #import "files-desk.h"
+#include <libproc.h>
 #include <sys/mount.h>
 
 static NSString *disk;
@@ -31,6 +32,36 @@ mounted(void)
 {
     struct statfs fs;
     return statfs(disk.fileSystemRepresentation, &fs) == 0 && !strcmp(fs.f_mntonname, disk.fileSystemRepresentation);
+}
+
+/* Says on stderr who has what of the disk's open, for when it can't be ejected. */
+static void
+holders(const char *when)
+{
+    const char *at = disk.fileSystemRepresentation;
+    size_t n = strlen(at);
+    pid_t pids[2048];
+    int count = proc_listallpids(pids, sizeof pids);
+    fprintf(stderr, "in use %s:\n", when);
+    for (int i = 0; i < count; i++) {
+        char name[64] = "";
+        proc_name(pids[i], name, sizeof name);
+        struct proc_fdinfo fds[1024];
+        int size = proc_pidinfo(pids[i], PROC_PIDLISTFDS, 0, fds, sizeof fds);
+        for (int k = 0; k < size / (int)sizeof fds[0]; k++) {
+            struct vnode_fdinfowithpath v;
+            if (fds[k].proc_fdtype == PROX_FDTYPE_VNODE && proc_pidfdinfo(pids[i], fds[k].proc_fd, PROC_PIDFDVNODEPATHINFO, &v, sizeof v) == (int)sizeof v &&
+                !strncmp(v.pvip.vip_path, at, n))
+                fprintf(stderr, "  %s (%d): file %d, flags %#x, %s\n", name, pids[i], fds[k].proc_fd, v.pfi.fi_openflags, v.pvip.vip_path + n);
+        }
+        struct proc_vnodepathinfo d;
+        if (proc_pidinfo(pids[i], PROC_PIDVNODEPATHINFO, 0, &d, sizeof d) == (int)sizeof d && !strncmp(d.pvi_cdir.vip_path, at, n))
+            fprintf(stderr, "  %s (%d): its folder, %s\n", name, pids[i], d.pvi_cdir.vip_path + n);
+        struct proc_regionwithpathinfo m;
+        for (uint64_t a = 0; proc_pidinfo(pids[i], PROC_PIDREGIONPATHINFO, a, &m, sizeof m) == (int)sizeof m; a = m.prp_prinfo.pri_address + m.prp_prinfo.pri_size)
+            if (!strncmp(m.prp_vip.vip_path, at, n))
+                fprintf(stderr, "  %s (%d): mapped, %s\n", name, pids[i], m.prp_vip.vip_path + n);
+    }
 }
 
 static BOOL
@@ -210,10 +241,15 @@ main(int argc, char **argv)
         picture(@"2026-12-28-fieldwork-volume-busy.png");
         RETURN;
         settle();
+        picture(@"2026-12-31-volume-answered.png");
         printf(" %d\n", mounted());
+        holders("before it is closed");
         close(busy);
         click(w.frame.x + 160 - 15, place(w, 10).y);
-        printf("then its button does: %d, and its window is at home: %d\n", until(^BOOL { return !mounted(); }), shown(@"Home"));
+        BOOL gone = until(^BOOL { return !mounted(); });
+        if (!gone)
+            holders("still");
+        printf("then its button does: %d, and its window is at home: %d\n", gone, shown(@"Home"));
         settle();
         picture(@"2026-12-28-fieldwork-volume-gone.png");
 
