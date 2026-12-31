@@ -174,7 +174,7 @@ SCRIPT_IMAGE_OVERRIDES = {
 }
 # Not test programs, or run by another test.
 # (dns-configuration-test checks the network's DNS server, which this guest doesn't have)
-NOT_TESTS = {'app-test', 'dns-configuration-test'}
+NOT_TESTS = {'app-test', 'dns-configuration-test', 'wkwebview-window-test'}  # (the last is wkwebview-window.sh's app)
 
 
 def overlay():

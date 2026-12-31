@@ -2,6 +2,7 @@
 /* The Objective-C OpenDirectory objects read one local account and query it by name. */
 #import <OpenDirectory/OpenDirectory.h>
 #import <Foundation/Foundation.h>
+#include <objc/runtime.h>
 #include <stdio.h>
 
 int main(void)
@@ -28,6 +29,12 @@ int main(void)
         NSArray *matches = [query resultsAllowingPartial:NO error:&error];
         printf("query %d matches %lu same %d\n", query != nil, (unsigned long)matches.count,
             [((ODRecord *)matches.firstObject).recordName isEqualToString:name]);
+
+        /* (asked only whether they're there: they'd change the account of whoever runs this; settings-system-test calls them) */
+        const char *const changing[] = {"changePassword:toPassword:error:", "setNodeCredentials:password:error:", "verifyPassword:error:",
+                                        "setValue:forAttribute:error:", "removeValuesForAttribute:error:", "synchronizeAndReturnError:"};
+        for (unsigned i = 0; i < sizeof changing / sizeof *changing; i++)
+            printf("%s %d\n", changing[i], [record respondsToSelector:sel_registerName(changing[i])]);
     }
     return 0;
 }

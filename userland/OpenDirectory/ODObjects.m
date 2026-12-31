@@ -20,6 +20,22 @@ static NSDictionary *record_state(ODRecord *record)
     return objc_getAssociatedObject(record, &recordStateKey);
 }
 
+/* The C API's record, which does the work, and the NSError of a CFErrorRef it gave. */
+static ODRecordRef c_record(ODRecord *record)
+{
+    return (ODRecordRef)[record_state(record) objectForKey:@"record"];
+}
+
+static BOOL result(bool ok, CFErrorRef e, NSError **outError)
+{
+    if (e) {
+        if (outError)
+            *outError = [[(NSError *)e retain] autorelease];
+        CFRelease(e);
+    }
+    return ok;
+}
+
 static NSArray *string_array(id value)
 {
     if ([value isKindOfClass:[NSArray class]])
@@ -156,9 +172,16 @@ static NSArray *string_array(id value)
     if (![type isEqual:(NSString *)kODRecordTypeUsers] ||
         !name.UTF8String || getpwnam(name.UTF8String) == NULL)
         return nil;
+    ODNodeRef node = ODNodeCreateWithName(NULL, NULL, CFSTR("/Local/Default"), NULL);
+    ODRecordRef record = node ? ODNodeCopyRecord(node, (ODRecordType)type, (CFStringRef)name, NULL, NULL) : NULL;
+    if (node)
+        CFRelease(node);
+    if (!record)
+        return nil;
     NSDictionary *state = [NSDictionary dictionaryWithObjectsAndKeys:
-        type, @"type", name, @"name", self.nodeName, @"node", nil];
-    return [[ODRecord alloc] _finchInitWithRecord:state];
+        type, @"type", name, @"name", self.nodeName, @"node", (id)record, @"record", nil];
+    CFRelease(record);
+    return [[[ODRecord alloc] _finchInitWithRecord:state] autorelease];
 }
 - (BOOL)setCredentialsWithRecordType:(ODRecordType)type recordName:(NSString *)name password:(NSString *)password error:(NSError **)outError
 {
@@ -218,15 +241,33 @@ static NSArray *string_array(id value)
 }
 - (BOOL)verifyPassword:(NSString *)password error:(NSError **)outError
 {
-    struct passwd *pw = self.recordName.UTF8String ? getpwnam(self.recordName.UTF8String) : NULL;
-    if (!pw || !password.UTF8String || !pw->pw_passwd)
-        return NO;
-    return at_password_verify(password.UTF8String, pw->pw_passwd);
+    CFErrorRef e = NULL;
+    return result(ODRecordVerifyPassword(c_record(self), (CFStringRef)password, &e), e, outError);
+}
+- (BOOL)changePassword:(NSString *)oldPassword toPassword:(NSString *)newPassword error:(NSError **)outError
+{
+    CFErrorRef e = NULL;
+    return result(ODRecordChangePassword(c_record(self), (CFStringRef)oldPassword, (CFStringRef)newPassword, &e), e, outError);
+}
+- (BOOL)setNodeCredentials:(NSString *)username password:(NSString *)password error:(NSError **)outError
+{
+    CFErrorRef e = NULL;
+    return result(ODRecordSetNodeCredentials(c_record(self), (CFStringRef)username, (CFStringRef)password, &e), e, outError);
+}
+/* (kept until the record is synchronized, as the C API does) */
+- (BOOL)setValue:(id)value forAttribute:(ODAttributeType)attribute error:(NSError **)outError
+{
+    CFErrorRef e = NULL;
+    return result(ODRecordSetValue(c_record(self), attribute, (CFTypeRef)value, &e), e, outError);
+}
+- (BOOL)removeValuesForAttribute:(ODAttributeType)attribute error:(NSError **)outError
+{
+    return [self setValue:[NSArray array] forAttribute:attribute error:outError];
 }
 - (BOOL)synchronizeAndReturnError:(NSError **)outError
 {
-    (void)outError;
-    return self.recordName.UTF8String && getpwnam(self.recordName.UTF8String) != NULL;
+    CFErrorRef e = NULL;
+    return result(ODRecordSynchronize(c_record(self), &e), e, outError);
 }
 - (void)dealloc { [super dealloc]; }
 
